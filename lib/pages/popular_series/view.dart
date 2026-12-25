@@ -69,8 +69,9 @@ class _PopularSeriesPageState extends State<PopularSeriesPage>
         minRight: kFloatingActionButtonMargin,
         minBottom: kFloatingActionButtonMargin,
         child: Obx(() {
-          if (_controller.loadingState.value case Success(:final response)) {
-            return playAllBtn(() => toVideoPage(response!.first));
+          if (_controller.loadingState.value case Success(:final response?)
+              when response.isNotEmpty && response.first.cid != null) {
+            return playAllBtn(() => toVideoPage(response.first));
           }
           return const SizedBox.shrink();
         }),
@@ -207,6 +208,7 @@ class _PopularSeriesPageState extends State<PopularSeriesPage>
     final currIndex = seriesList.indexWhere((e) => e.number == number);
     final controller = ScrollController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !controller.hasClients) return;
       final position = controller.position;
       final offset = calcItemCenteredOffset(
         index: currIndex,

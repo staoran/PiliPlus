@@ -56,8 +56,16 @@ abstract final class Pref {
   static UserInfoData? get userInfoCache =>
       GStorage.userInfo.get('userInfoCache');
 
-  static double get dynamicDetailRatioV2 =>
-      _setting.get(SettingBoxKey.dynamicDetailRatioV2, defaultValue: 0.6);
+  static double get dynamicDetailRatioV2 {
+    final ratio = _setting.get(SettingBoxKey.dynamicDetailRatioV2);
+    if (ratio is num && ratio >= 0.1 && ratio <= 0.9) return ratio.toDouble();
+    // Before V2 the two pane widths were stored as percentages.
+    final legacy = _setting.get('dynamicDetailRatio');
+    if (legacy case [num left, num _] when left >= 10 && left <= 90) {
+      return left / 100;
+    }
+    return 0.6;
+  }
 
   static Set<int> get blackMids =>
       _localCache.get(LocalCacheKey.blackMids, defaultValue: <int>{});

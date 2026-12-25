@@ -66,9 +66,7 @@ abstract final class GStorage {
     ]);
 
     for (final account in Accounts.account.values) {
-      account
-        ..cookieJar.setBuvid3()
-        ..refreshTokenIfNeeded();
+      account.cookieJar.setBuvid3();
     }
 
     if (Pref.saveReply) {
@@ -99,9 +97,21 @@ abstract final class GStorage {
   ) {
     final settingJson = map[setting.name];
     final videoJson = map[video.name];
+    if (settingJson is! Map<String, dynamic> ||
+        videoJson is! Map<String, dynamic>) {
+      throw ArgumentError('设置数据格式不正确');
+    }
+    Future<void> replace(Box<dynamic> box, Map<String, dynamic> values) async {
+      final obsolete = box.keys
+          .where((key) => !values.containsKey(key))
+          .toList();
+      await box.putAll(values);
+      await box.deleteAll(obsolete);
+    }
+
     return Future.wait([
-      setting.clear().whenComplete(() => setting.putAll(settingJson)),
-      video.clear().whenComplete(() => video.putAll(videoJson)),
+      replace(setting, settingJson),
+      replace(video, videoJson),
     ]);
   }
 

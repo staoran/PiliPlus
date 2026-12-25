@@ -108,7 +108,7 @@ class LoginAccount extends Account {
   late final Map<String, String> grpcHeaders = GrpcHeaders.newHeaders(this);
 
   @override
-  late final String csrf =
+  String get csrf =>
       cookieJar.domainCookies['bilibili.com']!['/']!['bili_jct']!.cookie.value;
 
   bool _hasDelete = false;
@@ -166,91 +166,96 @@ class LoginAccount extends Account {
 
   static int get _nowInSeconds => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-  Future<void> refreshTokenIfNeeded([_]) async {
+  bool get _isStored =>
+      !_hasDelete && _box.isOpen && identical(_box.get(_midStr), this);
+
+  Future<void> refreshTokenIfNeeded() async {
     try {
-      var expiresIn = _expiresIn;
-      if (kDebugMode) {
-        logger.i('$mid expiresIn: $expiresIn');
+      if (accessKey?.isNotEmpty != true ||
+          refresh?.isNotEmpty != true ||
+          !_isStored) {
+        return;
       }
+      var expiresIn = _expiresIn;
       if (expiresIn == null) {
         final oauthInfo = await RefreshHttp.oauthInfo(this);
+        if (!_isStored) return;
         if (oauthInfo case Success(:final response)) {
           _expiresIn = expiresIn =
               _nowInSeconds + (response['expires_in'] as int);
           await onChange();
         }
       }
-      if (expiresIn == null) return;
+      if (expiresIn == null || !_isStored) return;
 
       final expiresInDays =
           (expiresIn - _nowInSeconds) / Duration.secondsPerDay;
-      if (kDebugMode) {
-        logger.i('$mid expiresInDays: $expiresInDays');
-      }
       if (expiresInDays < 5) {
         final refreshToken = await RefreshHttp.refreshToken(this);
 
+        if (!_isStored) return;
         if (refreshToken case Success(:final response)) {
           if (response['status'] != 0) return;
 
+          final tokenInfo = response['token_info'] as Map;
+          final newAccessKey = tokenInfo['access_token'] as String;
+          final newRefresh = tokenInfo['refresh_token'] as String;
+          final lifetime = tokenInfo['expires_in'] as int;
+          if (newAccessKey.isEmpty || newRefresh.isEmpty || lifetime <= 0) {
+            return;
+          }
+          if (tokenInfo['mid'] case final owner?
+              when owner.toString() != _midStr) {
+            return;
+          }
           final cookie_info = response['cookie_info'] as Map;
           final cookies = cookie_info['cookies'] as List;
-          final SESSDATA =
-              cookies.firstWhere((e) => e['name'] == 'SESSDATA')['value']
-                  as String;
-
+          final updatedCookies = <String, SerializableCookie>{};
+          const names = {
+            'SESSDATA',
+            'bili_jct',
+            'DedeUserID',
+            'DedeUserID__ckMd5',
+            'sid',
+          };
+          for (final cookie in cookies) {
+            final name = cookie['name'] as String;
+            if (!names.contains(name)) continue;
+            final value = cookie['value'] as String;
+            if (name == 'DedeUserID' && value != _midStr) return;
+            updatedCookies[name] = SerializableCookie(
+              Cookie(name, value)..setBiliDomain(),
+            );
+          }
+          final session = updatedCookies['SESSDATA']?.cookie.value;
+          if (session == null || session.isEmpty) return;
+          updatedCookies['b_nut'] = SerializableCookie(
+            Cookie('b_nut', _nowInSeconds.toString())..setBiliDomain(),
+          );
           final confirm = await RefreshHttp.confirmRefresh(
             this,
-            session: SESSDATA,
+            session: session,
           );
-          if (confirm.isSuccess) {
-            final nowInSeconds = _nowInSeconds;
-
-            final token_info = response['token_info'] as Map;
-            final accessKey = token_info['access_token'] as String;
-            final refresh = token_info['refresh_token'] as String;
-            final expires_in = token_info['expires_in'] as int;
-
-            _accessKey = accessKey;
-            _refresh = refresh;
-            _expiresIn = nowInSeconds + expires_in;
-
-            final domainCookies = (cookieJar.domainCookies['bilibili.com'] ??= {
-              '/': {},
-            })['/']!;
-
-            void onSaveCookie({required String key, required String value}) {
-              domainCookies[key] = SerializableCookie(
-                Cookie(key, value)..setBiliDomain(),
-              );
-            }
-
-            onSaveCookie(key: 'SESSDATA', value: SESSDATA);
-            for (final cookie in cookies) {
-              final value = cookie['value'];
-              switch (cookie['name']) {
-                case 'bili_jct':
-                  onSaveCookie(key: 'bili_jct', value: value);
-                case 'DedeUserID':
-                  onSaveCookie(key: 'DedeUserID', value: value);
-                case 'DedeUserID__ckMd5':
-                  onSaveCookie(key: 'DedeUserID__ckMd5', value: value);
-                case 'sid':
-                  onSaveCookie(key: 'sid', value: value);
-              }
-            }
-            onSaveCookie(key: 'b_nut', value: nowInSeconds.toString());
+          if (confirm.isSuccess && _isStored) {
+            _accessKey = newAccessKey;
+            _refresh = newRefresh;
+            _expiresIn = _nowInSeconds + lifetime;
+            grpcHeaders.addAll(GrpcHeaders.newHeaders(this));
+            cookieJar.domainCookies['bilibili.com']!['/']!.addAll(
+              updatedCookies,
+            );
 
             await onChange();
 
-            if (type.contains(AccountType.main)) {
+            if (_isStored && identical(Accounts.main, this)) {
               await LoginUtils.setWebCookie(this);
             }
           }
         }
       }
     } catch (_) {
-      if (kDebugMode) rethrow;
+      // A failed background refresh must not interrupt startup or log credentials.
+      if (kDebugMode) logger.w('Account refresh failed');
     }
   }
 

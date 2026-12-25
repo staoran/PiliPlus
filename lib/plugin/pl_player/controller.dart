@@ -101,13 +101,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
-  Future<void> copyText(String text) async {
-    final context = navigator?.context;
-    await Utils.copyText(text, needToast: false);
-    if (context != null && context.mounted) {
-      PlayerWindowNavigation.showToast(context, '已复制');
-    }
-  }
+  Future<void> copyText(String text) =>
+      PlayerWindowNavigation.copyText(navigator?.context, text);
 
   Size get windowSize => _playbackWindow?.bounds.size ?? DeviceUtils.size;
   PlayCallback? _localPlayCallback;

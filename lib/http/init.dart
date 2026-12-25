@@ -40,6 +40,10 @@ class Request {
     dio.interceptors.add(accountManager);
     Accounts.refresh();
     LoginUtils.setWebCookie();
+    // Refresh only after the account interceptor and platform web view are ready.
+    for (final account in Accounts.account.values) {
+      unawaited(account.refreshTokenIfNeeded());
+    }
 
     if (Accounts.main.isLogin) {
       final coin = Pref.userInfoCache?.money;

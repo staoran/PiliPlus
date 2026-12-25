@@ -1,5 +1,6 @@
 import 'package:PiliPlus/common/widgets/custom_toast.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
+import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -41,6 +42,13 @@ class PlayerWindowNavigation extends InheritedWidget {
   }) {
     showMainFrom(context);
     return Get.toNamed<T>(name, arguments: arguments, parameters: parameters);
+  }
+
+  static Future<void> copyText(BuildContext? context, String text) async {
+    await Utils.copyText(text, needToast: false);
+    if (context != null && context.mounted) {
+      showToast(context, '已复制');
+    }
   }
 
   static Future<void> showToast(

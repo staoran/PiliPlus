@@ -240,10 +240,17 @@ class VideoReplyReplyController extends ReplyController
     assert(index != -1 || replyItem.root == replyItem.id);
 
     if (await _sendReply(replyItem) case final replyInfo?) {
+      if (!showReplyTree) replyTree.value = null;
       loadingState
         ..value.dataOrNull?.insert(index + 1, replyInfo)
         ..refresh();
     }
+  }
+
+  @override
+  void onRemove(int index, ReplyInfo item, int? subIndex) {
+    if (!showReplyTree) replyTree.value = null;
+    super.onRemove(index, item, subIndex);
   }
 
   Timer? _replyTimer;
@@ -318,7 +325,12 @@ class VideoReplyReplyController extends ReplyController
   Future<void> onRefresh() async {
     if (showReplyTree) return Future.syncValue(null);
     if (_inflightReply != null) await _inflightReply;
+    if (isClosed) return;
     _cancelReplyTimer();
+    // Tree nodes hold identities from the previous list, even after a sort.
+    showReplyTree = false;
+    replyTree.value = null;
+    removedReply.clear();
     return super.onRefresh();
   }
 
@@ -386,7 +398,7 @@ class VideoReplyReplyController extends ReplyController
     final data = loadingState.rawValue.dataOrNull;
     if (data != null) {
       final index = data.reverseIdentityIndexOf(replyItem);
-      onRemove(index, replyItem, null);
+      if (index >= 0) onRemove(index, replyItem, null);
     }
   }
 }

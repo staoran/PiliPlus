@@ -137,7 +137,7 @@ class AccountManager extends Interceptor {
       return handler.next(err);
     }
 
-    if (options.method != 'POST') toast(err);
+    if (options.method != 'POST' && options.path != Api.oauthInfo) toast(err);
 
     if (err.response case final res?) {
       if (_boundRequestAccount(options) case final account?) {
@@ -232,7 +232,11 @@ class AccountManager extends Interceptor {
   static Account? _boundRequestAccount(RequestOptions options) {
     final path = options.path;
     final account = options.extra['account'] as Account;
+    // The refresh flow commits cookies only after confirmation by the same account.
     if (account is NoAccount ||
+        path == Api.oauthInfo ||
+        path == Api.refreshToken ||
+        path == Api.confirmRefresh ||
         path.startsWith(HttpString.appBaseUrl) ||
         _skipCookie(path)) {
       return null;

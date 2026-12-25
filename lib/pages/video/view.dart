@@ -1876,7 +1876,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         slivers: [
           SliverPadding(
             padding: .only(top: 7, bottom: padding.bottom + 100),
-            sliver: const LocalIntroPanel(),
+            sliver: LocalIntroPanel(controller: localIntroController),
           ),
         ],
       ),
@@ -2144,7 +2144,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           slivers: [
             SliverPadding(
               padding: .only(top: 7, bottom: padding.bottom + 100),
-              sliver: const LocalIntroPanel(dismissOnChanged: true),
+              sliver: LocalIntroPanel(
+                controller: localIntroController,
+                dismissOnChanged: true,
+              ),
             ),
           ],
         ),

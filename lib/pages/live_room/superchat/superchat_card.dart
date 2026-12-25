@@ -54,15 +54,17 @@ class _SuperChatCardState extends State<SuperChatCard> {
   @override
   void didUpdateWidget(SuperChatCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.item != oldWidget.item) {
+    if (!identical(widget.item, oldWidget.item) ||
+        widget.persistentSC != oldWidget.persistentSC) {
       _init();
     }
   }
 
   void _init() {
+    _cancelTimer();
+    _remains = null;
     item = widget.item;
     if (widget.persistentSC) return;
-    _cancelTimer();
     if (item.expired) {
       _remove();
       return;
@@ -78,12 +80,11 @@ class _SuperChatCardState extends State<SuperChatCard> {
   }
 
   void _remove() {
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => Timer(const Duration(seconds: 1), _onRemove),
-    );
+    _timer = Timer(const Duration(seconds: 1), _onRemove);
   }
 
   void _onRemove() {
+    _cancelTimer();
     item.expired = true;
     widget.onRemove?.call();
   }
@@ -93,7 +94,6 @@ class _SuperChatCardState extends State<SuperChatCard> {
     if (remains > 0) {
       _remains!.value = remains - 1;
     } else {
-      _cancelTimer();
       _onRemove();
     }
   }
@@ -114,7 +114,7 @@ class _SuperChatCardState extends State<SuperChatCard> {
   }
 
   void _showMenu(Offset offset, SuperChatItem item) {
-    final flag = _timer != null;
+    final flag = _timer != null && _remains != null;
     if (flag) {
       _cancelTimer();
     }
@@ -135,7 +135,7 @@ class _SuperChatCardState extends State<SuperChatCard> {
         ),
         PopupMenuItem(
           height: 38,
-          onTap: () => Utils.copyText(item.message),
+          onTap: () => PlayerWindowNavigation.copyText(context, item.message),
           child: const Text(
             '复制 SC 文本',
             style: TextStyle(fontSize: 13),
@@ -143,7 +143,10 @@ class _SuperChatCardState extends State<SuperChatCard> {
         ),
         PopupMenuItem(
           height: 38,
-          onTap: () => Utils.copyText(Utils.jsonEncoder.convert(item.toJson())),
+          onTap: () => PlayerWindowNavigation.copyText(
+            context,
+            Utils.jsonEncoder.convert(item.toJson()),
+          ),
           child: const Text(
             '复制 SC 信息',
             style: TextStyle(fontSize: 13),
@@ -170,7 +173,12 @@ class _SuperChatCardState extends State<SuperChatCard> {
         ),
       ],
     ).whenComplete(() {
-      if (flag && mounted) {
+      if (flag &&
+          mounted &&
+          identical(item, widget.item) &&
+          !widget.persistentSC &&
+          _timer == null &&
+          _remains != null) {
         _startTimer();
       }
     });

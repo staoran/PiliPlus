@@ -1,4 +1,3 @@
-import 'dart:async' show StreamSubscription;
 import 'dart:io' show File;
 
 import 'package:PiliPlus/common/style.dart';
@@ -7,7 +6,6 @@ import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/pages/video/introduction/local/controller.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
-import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:get/get.dart';
@@ -17,9 +15,11 @@ import 'package:path/path.dart' as path;
 class LocalIntroPanel extends StatefulWidget {
   const LocalIntroPanel({
     super.key,
+    required this.controller,
     this.dismissOnChanged = false,
   });
 
+  final LocalIntroController controller;
   final bool dismissOnChanged;
 
   @override
@@ -27,20 +27,7 @@ class LocalIntroPanel extends StatefulWidget {
 }
 
 class _LocalIntroPanelState extends State<LocalIntroPanel> {
-  late final LocalIntroController _controller;
-  late final StreamSubscription _listener;
-
   late ColorScheme colorScheme;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = Get.putOrFind(
-      LocalIntroController.new,
-      tag: Get.arguments['heroTag'],
-    );
-    _listener = _controller.index.listen((_) => setState(() {}));
-  }
 
   @override
   void didChangeDependencies() {
@@ -49,22 +36,17 @@ class _LocalIntroPanelState extends State<LocalIntroPanel> {
   }
 
   @override
-  void dispose() {
-    _listener.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final currIndex = _controller.index.value;
-    return SliverFixedExtentList.builder(
-      itemExtent: 112,
-      itemCount: _controller.list.length,
-      itemBuilder: (context, index) {
-        final item = _controller.list[index];
-        return _buildItem(currIndex == index, index, item);
-      },
-    );
+    return Obx(() {
+      final controller = widget.controller;
+      final currIndex = controller.index.value;
+      return SliverFixedExtentList.builder(
+        itemExtent: 112,
+        itemCount: controller.list.length,
+        itemBuilder: (context, index) =>
+            _buildItem(currIndex == index, index, controller.list[index]),
+      );
+    });
   }
 
   Widget _buildItem(
@@ -82,8 +64,8 @@ class _LocalIntroPanelState extends State<LocalIntroPanel> {
         child: InkWell(
           onTap: () {
             if (isCurr) return;
-            if (widget.dismissOnChanged) Get.back();
-            _controller.playIndex(index, entry: entry);
+            if (widget.dismissOnChanged) Navigator.of(context).pop();
+            widget.controller.playIndex(index, entry: entry);
           },
           child: Padding(
             padding: const .symmetric(

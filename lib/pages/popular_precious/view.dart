@@ -44,8 +44,9 @@ class _PopularPreciousPageState extends State<PopularPreciousPage>
         minRight: kFloatingActionButtonMargin,
         minBottom: kFloatingActionButtonMargin,
         child: Obx(() {
-          if (_controller.loadingState.value case Success(:final response)) {
-            return playAllBtn(() => toVideoPage(response!.first));
+          if (_controller.loadingState.value case Success(:final response?)
+              when response.isNotEmpty && response.first.cid != null) {
+            return playAllBtn(() => toVideoPage(response.first));
           }
           return const SizedBox.shrink();
         }),
@@ -82,9 +83,12 @@ class _PopularPreciousPageState extends State<PopularPreciousPage>
       case Loading _:
         return gridSkeleton;
       case Success<List<HotVideoItemModel>?>(:final response):
+        if (response == null || response.isEmpty) {
+          return HttpError(onReload: _controller.onReload);
+        }
         return SliverGrid.builder(
           gridDelegate: gridDelegate,
-          itemCount: response!.length,
+          itemCount: response.length,
           itemBuilder: (context, index) {
             final item = response[index];
             return VideoCardH(

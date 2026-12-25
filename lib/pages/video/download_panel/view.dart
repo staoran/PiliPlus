@@ -27,7 +27,6 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
@@ -84,6 +83,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
     super.initState();
     if (widget.index != -1) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.scrollController.hasClients) return;
         _listController.jumpToItem(
           index: widget.index,
           scrollController: widget.scrollController,
@@ -264,7 +264,8 @@ class _DownloadPanelState extends State<DownloadPanel> {
                   final episode = episodes[index];
                   final isCurr = index == widget.index;
                   final hasParts =
-                      episode is ugc.EpisodeItem && episode.pages!.length > 1;
+                      episode is ugc.EpisodeItem &&
+                      (episode.pages?.length ?? 0) > 1;
                   return Builder(
                     builder: (context) {
                       Widget child = _buildItem(
@@ -322,36 +323,42 @@ class _DownloadPanelState extends State<DownloadPanel> {
     bool isDownloadAll = false,
     ugc.EpisodeItem? parent,
   }) {
-    final cid = episode.cid;
-    // on download
-    if (cid == null) {
-      SmartDialog.showToast('null cid');
-      return false;
-    }
-
-    if (cidSet.contains(cid)) {
-      if (kDebugMode) {
-        SmartDialog.showToast('downloaded');
-      }
-      return false;
-    }
-
     if (episode is ugc.EpisodeItem) {
-      final pages = episode.pages!;
-      if (pages.length > 1) {
-        if (isDownloadAll) {
-          for (int i = 0; i < pages.length; i++) {
-            _onDownload(
-              indexInSeason: indexInSeason,
-              episode: pages[i],
-              parent: episode,
-            );
-          }
-          return true;
+      // The season item often shares its cid with the first part.
+      // Expand it before deduplication so cached parts don't hide the rest.
+      final pages = episode.pages;
+      if (pages == null || pages.isEmpty) {
+        final page = episode.page;
+        if (page == null) {
+          widget.videoDetailController.showToast('未找到可缓存的分 P');
+          return false;
         }
-        return false;
+        return _onDownload(
+          indexInSeason: indexInSeason,
+          episode: page,
+          parent: episode,
+        );
       }
+      if (pages.length > 1 && !isDownloadAll) return false;
+      var added = false;
+      for (final page in pages) {
+        if (_onDownload(
+          indexInSeason: indexInSeason,
+          episode: page,
+          parent: episode,
+        )) {
+          added = true;
+        }
+      }
+      return added;
     }
+
+    final cid = episode.cid;
+    if (cid == null) {
+      widget.videoDetailController.showToast('未找到分 P 标识');
+      return false;
+    }
+    if (cidSet.contains(cid)) return false;
 
     try {
       switch (episode) {
@@ -361,18 +368,6 @@ class _DownloadPanelState extends State<DownloadPanel> {
             page: part,
             videoDetail: parent == null ? widget.videoDetail : null,
             videoArc: parent,
-            videoQuality: _quality,
-            audioQuality: _audioQuality,
-            seasonInfo: widget.videoDetail?.seasonInfo(indexInSeason),
-            audioOnly: _audioOnly,
-          );
-          break;
-        case ugc.EpisodeItem episode:
-          _downloadService.downloadVideo(
-            index: indexInSeason,
-            page: episode.pages!.first,
-            videoDetail: null,
-            videoArc: episode,
             videoQuality: _quality,
             audioQuality: _audioQuality,
             seasonInfo: widget.videoDetail?.seasonInfo(indexInSeason),
@@ -394,7 +389,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
       return true;
     } catch (e, s) {
       Utils.reportError(e, s);
-      SmartDialog.showToast(e.toString());
+      widget.videoDetailController.showToast(e.toString());
     }
     return false;
   }
@@ -427,7 +422,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
         isCacheWidth = part.dimension?.isCacheWidth;
         break;
       case ugc.EpisodeItem item:
-        cid = item.cid;
+        cid = item.pages?.firstOrNull?.cid ?? item.page?.cid ?? item.cid;
         title = item.title!;
         if (item.arc case final arc?) {
           cover = arc.pic;
@@ -468,13 +463,11 @@ class _DownloadPanelState extends State<DownloadPanel> {
           child: InkWell(
             onTap: () async {
               bool isDownloadAll = false;
-              if (episode is ugc.EpisodeItem) {
-                if (episode.pages!.length > 1) {
-                  isDownloadAll = await showConfirmDialog(
-                    context: parentContext,
-                    title: const Text('确定缓存全部分 P？'),
-                  );
-                }
+              if (hasParts) {
+                isDownloadAll = await showConfirmDialog(
+                  context: parentContext,
+                  title: const Text('确定缓存全部分 P？'),
+                );
               }
               if (!parentContext.mounted) return;
               if (_onDownload(
