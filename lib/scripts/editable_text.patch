@@ -1,6 +1,16 @@
 diff --git a/packages/flutter/lib/src/rendering/editable.dart b/packages/flutter/lib/src/rendering/editable.dart
+index 56dbb4fc0d9..aa94e5dbb58 100644
 --- a/packages/flutter/lib/src/rendering/editable.dart
 +++ b/packages/flutter/lib/src/rendering/editable.dart
+@@ -320,7 +320,7 @@ class RenderEditable extends RenderBox
+     bool paintCursorAboveText = false,
+     Offset cursorOffset = Offset.zero,
+     this._devicePixelRatio = 1.0,
+-    ui.BoxHeightStyle selectionHeightStyle = ui.BoxHeightStyle.max,
++    ui.BoxHeightStyle selectionHeightStyle = ui.BoxHeightStyle.tight,
+     ui.BoxWidthStyle selectionWidthStyle = ui.BoxWidthStyle.tight,
+     this._enableInteractiveSelection,
+     this.floatingCursorAddedMargin = const EdgeInsets.fromLTRB(4, 4, 4, 5),
 @@ -2903,17 +2903,31 @@ class _TextHighlightPainter extends RenderEditablePainter {
  
      highlightPaint.color = color;

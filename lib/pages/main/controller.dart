@@ -40,7 +40,8 @@ class MainController extends GetxController
   final RxDouble bottomBarRatio = 1.0.obs;
   late final bool hideBottomBar;
   late final barHideType = Pref.barHideType;
-  bool useBottomNav = true;
+  bool isPortrait = true;
+  bool get useBottomNav => !useSideBar && isPortrait;
   late dynamic controller;
   final RxInt selectedIndex = 0.obs;
 
@@ -284,7 +285,7 @@ class MainController extends GetxController
     } else {
       Get.to(
         const Material(
-          child: ViewSafeArea(
+          child: ViewSafeArea.horizontal(
             top: true,
             child: MinePage(showBackBtn: true),
           ),

@@ -5,6 +5,7 @@ mixin _LiveDataMixin on GetxController {
 
   int? ruid;
   int get roomId;
+  String get liveUrl => 'https://live.bilibili.com/$roomId';
   BuildContext get pageContext;
   bool get isPlaybackPageActive;
   int get mid => Accounts.main.mid;
@@ -15,7 +16,7 @@ mixin _LiveDataMixin on GetxController {
   DanmakuController<DanmakuExtra>? danmakuController;
   PlPlayerController get plPlayerController;
 
-  late final RxBool isPortrait = false.obs;
+  late final RxBool isVertical = false.obs;
   late final roomInfoH5 = Rxn<RoomInfoH5Data>();
   late List<LiveQuality> acceptQnList = [];
   late final Rxn<LiveQuality> currentQn = Rxn<LiveQuality>(

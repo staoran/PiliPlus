@@ -57,6 +57,9 @@ class PgcIntroController extends CommonIntroController {
   late PgcEpisodeType episodeType;
 
   final RxBool pgcItemLoaded = false.obs;
+  @override
+  bool get hasEpisodes => pgcItemLoaded.value && episodes.length > 1;
+
   ScrollController? seasonController;
 
   @override

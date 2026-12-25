@@ -26,7 +26,6 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_service_mpris/audio_service_mpris.dart';
 import 'package:collection/collection.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:get/get_core/src/get_main.dart';
 import 'package:get/get_instance/src/extension_instance.dart';
 import 'package:jni/jni.dart' show JStringExtension;
@@ -67,6 +66,18 @@ typedef _StatusConfig = (
   double speed,
 );
 
+const _skipToPrevious = MediaControl(
+  androidIcon: 'drawable/ic_player_skip_previous',
+  label: 'Previous',
+  action: .skipToPrevious,
+);
+
+const _skipToNext = MediaControl(
+  androidIcon: 'drawable/ic_player_skip_next',
+  label: 'Next',
+  action: .skipToNext,
+);
+
 class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   VideoPlayerServiceHandler() {
     // Android 14 dispatches volume keys from the activity straight to the
@@ -96,6 +107,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   Future<void>? Function(Duration position)? onSeek;
   void Function()? onSkipToNext;
   void Function()? onSkipToPrevious;
+  bool Function()? hasEpisodes;
 
   // 是否启用列表控制（上一个/下一个）
   bool _enableListControl = false;
@@ -129,7 +141,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
         },
       ),
     );
-    if (_enableListControl) {
+    if (_enableListControl || _hasEpisodes) {
       (onSkipToNext ?? _findIntroController()?.nextPlay)?.call();
     } else {
       // 默认快进10秒
@@ -149,7 +161,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
         },
       ),
     );
-    if (_enableListControl) {
+    if (_enableListControl || _hasEpisodes) {
       (onSkipToPrevious ?? _findIntroController()?.prevPlay)?.call();
     } else {
       // 默认快退10秒
@@ -173,25 +185,20 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   CommonIntroController? _findIntroController() {
     final playOwner = PlPlayerController.playOwner;
-    if (playOwner != null) {
-      final tag = playOwner.tag;
-      try {
-        // The owner stores a Type, rather than an intro controller instance.
-        // ignore: type_literal_in_constant_pattern
-        return switch (playOwner.type) {
-          // ignore: type_literal_in_constant_pattern
-          UgcIntroController => Get.find<UgcIntroController>(tag: tag),
-          // ignore: type_literal_in_constant_pattern
-          PgcIntroController => Get.find<PgcIntroController>(tag: tag),
-          // ignore: type_literal_in_constant_pattern
-          LocalIntroController => Get.find<LocalIntroController>(tag: tag),
-          _ => throw UnimplementedError(playOwner.type.toString()),
-        };
-      } catch (_) {
-        if (kDebugMode) rethrow;
-      }
+    if (playOwner == null) return null;
+    final tag = playOwner.tag;
+    T? findActive<T extends CommonIntroController>() {
+      if (!Get.isRegistered<T>(tag: tag)) return null;
+      final controller = Get.find<T>(tag: tag);
+      return controller.isClosed ? null : controller;
     }
-    return null;
+
+    return switch (playOwner.type) {
+      const (UgcIntroController) => findActive<UgcIntroController>(),
+      const (PgcIntroController) => findActive<PgcIntroController>(),
+      const (LocalIntroController) => findActive<LocalIntroController>(),
+      _ => null,
+    };
   }
 
   @override
@@ -283,6 +290,11 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
+  bool get _hasEpisodes {
+    if (onPlay != null) return hasEpisodes?.call() ?? false;
+    return _findIntroController()?.hasEpisodes ?? false;
+  }
+
   void _updateState(
     AudioProcessingState state,
     bool playing,
@@ -329,18 +341,13 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   List<MediaControl> _buildMediaControls(bool playing, bool isLive) {
     if (isLive) return [_refresh, _buildPlayPauseControl(playing), _dm];
-    if (_enableListControl) {
+    final hasEpisodes = _hasEpisodes;
+    if (_enableListControl || hasEpisodes) {
       // 列表播放模式：显示上一个/下一个
       return [
-        if (!isLive && onSkipToPrevious != null)
-          MediaControl.skipToPrevious.copyWith(
-            androidIcon: 'drawable/ic_baseline_skip_previous_24',
-          ),
+        if (onSkipToPrevious != null || hasEpisodes) _skipToPrevious,
         _buildPlayPauseControl(playing),
-        if (!isLive && onSkipToNext != null)
-          MediaControl.skipToNext.copyWith(
-            androidIcon: 'drawable/ic_baseline_skip_next_24',
-          ),
+        if (onSkipToNext != null || hasEpisodes) _skipToNext,
       ];
     } else {
       // 普通模式：显示快退/快进
@@ -370,7 +377,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     String? cover,
   }) {
     if (!enableBackgroundPlay) return;
-    if (!PlPlayerController.instanceExists()) return;
+    if (!PlPlayerController.instanceExists() && onPlay == null) return;
     if (data == null) return;
 
     Uri getUri(String? cover) => Uri.parse(ImageUtils.safeThumbnailUrl(cover));

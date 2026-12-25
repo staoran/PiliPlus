@@ -70,7 +70,8 @@ class VideoCardHLater extends StatelessWidget {
                           src: videoItem.pic,
                           width: maxWidth,
                           height: maxHeight,
-                          cacheWidth: videoItem.dimension?.cacheWidth,
+                          isCacheWidth:
+                              videoItem.dimension?.isCacheWidth ?? true,
                         ),
                         ?videoItem.label,
                         if (videoItem.hasOfflineCache)

@@ -10,6 +10,7 @@ import 'package:PiliPlus/common/widgets/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart'
     show platformAlwaysClampingPhysics;
 import 'package:PiliPlus/common/widgets/sliver/sliver_pinned_header.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/image_preview_type.dart';
 import 'package:PiliPlus/models/common/image_type.dart';
@@ -43,7 +44,7 @@ class HorizontalMemberPage extends StatefulWidget {
     required this.ugcIntroController,
   });
 
-  final dynamic mid;
+  final int mid;
   final VideoDetailController videoDetailController;
   final UgcIntroController ugcIntroController;
 
@@ -70,13 +71,20 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
         ? PlayerWindowNavigation.putController(controller, tag: tag)
         : Get.put(controller, tag: tag);
     _bvid = widget.videoDetailController.bvid;
-    if (_controller.loadingState.value
-        case Success<List<SpaceArchiveItem>?> res) {
-      final index = res.response?.indexWhere((e) => e.bvid == _bvid) ?? -1;
-      if (index != -1) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _controller.scrollController.jumpTo(112.0 * index);
-        });
+    if (_controller.mid != widget.mid) {
+      _controller
+        ..mid = widget.mid
+        ..currAid = widget.videoDetailController.aid.toString()
+        ..getUserInfo()
+        ..onReload();
+    } else {
+      if (_controller.loadingState.value case Success(:final response?)) {
+        final index = response.indexWhere((e) => e.bvid == _bvid);
+        if (index > 0) {
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _controller.scrollController.jumpTo(112.0 * index),
+          );
+        }
       }
     }
   }
@@ -135,11 +143,7 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
                     physics: platformAlwaysClampingPhysics,
                     controller: _controller.scrollController,
                     slivers: [
-                      SliverPadding(
-                        padding: EdgeInsets.only(
-                          bottom:
-                              MediaQuery.viewPaddingOf(context).bottom + 100,
-                        ),
+                      ViewSliverSafeArea.bottom(
                         sliver: Obx(
                           () => _buildVideoList(_controller.loadingState.value),
                         ),

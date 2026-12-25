@@ -388,7 +388,7 @@ abstract final class PiliScheme {
             Get.to(
               SimpleScaffold(
                 appBar: AppBar(title: const Text('直播')),
-                body: const ViewSafeArea(child: LivePage()),
+                body: const ViewSafeArea.horizontal(child: LivePage()),
               ),
             );
             return true;
@@ -396,7 +396,7 @@ abstract final class PiliScheme {
             Get.to(
               SimpleScaffold(
                 appBar: AppBar(title: const Text('排行榜')),
-                body: const ViewSafeArea(child: RankPage()),
+                body: const ViewSafeArea.horizontal(child: RankPage()),
               ),
             );
             return true;
@@ -455,6 +455,7 @@ abstract final class PiliScheme {
   }
 
   static const b23_tv = 'b23.tv';
+  static const bili2233_cn = 'bili2233.cn';
   static const bilibili = 'bilibili.com';
   static const bilibili_m = 'm.$bilibili';
   static const bilibili_t = 't.$bilibili';
@@ -480,13 +481,15 @@ abstract final class PiliScheme {
       }
     }
 
-    if (!host.contains(bilibili) && !host.contains(b23_tv)) {
+    late final redirect = host.contains(b23_tv) || host.contains(bili2233_cn);
+
+    if (!host.contains(bilibili) && !redirect) {
       launchURL();
       return false;
     }
 
     // redirect
-    if (host.contains(b23_tv)) {
+    if (redirect) {
       String? redirectUrl = await UrlUtils.parseRedirectUrl(uri.toString());
       if (redirectUrl != null) {
         uri = Uri.parse(redirectUrl);

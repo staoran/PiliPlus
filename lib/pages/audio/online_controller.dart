@@ -31,7 +31,8 @@ import 'package:PiliPlus/pages/main_reply/view.dart';
 import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/triple_mixin.dart';
-import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/pages/audio/base_controller.dart';
+import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/debug_log_service.dart';
@@ -49,11 +50,8 @@ import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/loading_action_mixin.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
-import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/share_utils.dart';
-import 'package:PiliPlus/utils/storage.dart';
-import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
@@ -65,7 +63,6 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:path/path.dart' as path;
 
 class _CompletedPlaybackIdentity {
   const _CompletedPlaybackIdentity({
@@ -101,7 +98,7 @@ class _AutoTailSkipCandidate {
   final Duration remaining;
 }
 
-class AudioController extends GetxController
+class OnlineAudioController extends GetxController
     with
         GetTickerProviderStateMixin,
         LoadingActionMixin<IntroAction>,
@@ -110,7 +107,8 @@ class AudioController extends GetxController
         BlockConfigMixin,
         BlockMixin,
         WidgetsBindingObserver,
-        AudioNormalizationMixin {
+        AudioNormalizationMixin,
+        BaseAudioController<DetailItem> {
   late final Map args;
   late Int64 id;
   late Int64 oid;
@@ -121,32 +119,16 @@ class AudioController extends GetxController
   @override
   late final bool isUgc = itemType == 1;
 
-  final audioItem = Rxn<DetailItem>();
-
   bool _hasInit = false;
-  @override
-  Player? player;
   late int cacheAudioQa;
-
-  late bool isDragging = false;
-  final Rx<Duration> position = Rx(Duration.zero);
-  final Rx<Duration> duration = Rx(Duration.zero);
-
-  late final AnimationController animController;
 
   List<StreamSubscription>? _subscriptions;
 
-  int? index;
-  List<DetailItem>? playlist;
   final Map<String, int> _partProgress = {};
   final Map<String, int> _initialPlaylistProgress = {};
   // lastProgress 先按稿件缓存；playInfo 解析出真实分P后再绑定到 cid。
   final Map<String, int> _playlistItemHistoryProgress = {};
   final Map<String, int> _playlistHistoryProgress = {};
-
-  late double speed = 1.0;
-
-  late final Rx<PlayRepeat> playMode = Pref.audioPlayMode.obs;
 
   @override
   late final isLogin = Accounts.main.isLogin;
@@ -217,9 +199,6 @@ class AudioController extends GetxController
 
   bool _isSinglePart(DetailItem item) => item.parts.length <= 1;
 
-  double? _lastVolume;
-  late final RxDouble desktopVolume = RxDouble(Pref.desktopVolume);
-
   Timer? _statusTimer;
 
   void _startStatusTimer() {
@@ -233,34 +212,6 @@ class AudioController extends GetxController
   void _stopStatusTimer() {
     _statusTimer?.cancel();
     _statusTimer = null;
-  }
-
-  void toggleVolume() {
-    if (_lastVolume == null) {
-      _lastVolume = desktopVolume.value;
-      setVolume(0, clearLastVolme: false);
-    } else {
-      setVolume(_lastVolume!);
-    }
-  }
-
-  void setVolume(double volume, {bool clearLastVolme = true}) {
-    if (clearLastVolme) {
-      _lastVolume = null;
-    }
-    desktopVolume.value = volume;
-    setVolumeCapped(player, volume);
-  }
-
-  void syncVolume([_]) {
-    final volume = desktopVolume.value;
-    PlPlayerController.instance
-      ?..volume.value = volume
-      ..setVolumeCapped(
-        PlPlayerController.instance?.videoPlayerController,
-        volume,
-      );
-    GStorage.setting.put(SettingBoxKey.desktopVolume, volume.toPrecision(3));
   }
 
   @override
@@ -304,8 +255,8 @@ class AudioController extends GetxController
           unawaited(
             _onOpenMedia(
               audioUrl,
-              ua: BrowserUa.pc,
-              referer: HttpString.baseUrl,
+              ua: args['grpc'] == true ? Constants.userAgentApp : BrowserUa.pc,
+              referer: args['grpc'] == true ? null : HttpString.baseUrl,
               volume: _videoDetailController?.volume,
             ),
           );
@@ -320,6 +271,7 @@ class AudioController extends GetxController
       ?..onPlay = onPlay
       ..onPause = onPause
       ..onSeek = onSeek
+      ..hasEpisodes = null
       ..isPlaying = isPlaying;
 
     animController = AnimationController(
@@ -334,6 +286,7 @@ class AudioController extends GetxController
     }
   }
 
+  @override
   bool isPlaying() {
     return player?.state.playing ?? false;
   }
@@ -355,6 +308,7 @@ class AudioController extends GetxController
     }
   }
 
+  @override
   Future<void>? onPause() {
     _cancelPendingCompleted(reason: 'pause', clearConsumed: false);
     _manualPausePending = true;
@@ -1780,11 +1734,8 @@ class AudioController extends GetxController
 
     if (local == null) return false;
 
-    final audioPath = path.join(
-      local.entryDirPath,
-      local.typeTag!,
-      PathUtils.audioNameType2,
-    );
+    final source = FileSource.fromEntry(local);
+    final audioPath = source.audioSource ?? source.videoSource;
     if (!File(audioPath).existsSync()) {
       return false;
     }
@@ -2518,6 +2469,7 @@ class AudioController extends GetxController
     );
   }
 
+  @override
   void playOrPause() {
     if (player case final player?) {
       if ((duration.value - position.value).inMilliseconds < 50) {
@@ -2533,6 +2485,7 @@ class AudioController extends GetxController
     }
   }
 
+  @override
   bool playPrev() {
     if (index != null && playlist != null && player != null) {
       final prev = index! - 1;
@@ -2555,6 +2508,7 @@ class AudioController extends GetxController
     return false;
   }
 
+  @override
   bool playNext({bool nextPart = false, bool skipSaveProgress = false}) {
     if (nextPart) {
       if (audioItem.value case final currentItem?) {
@@ -2599,6 +2553,7 @@ class AudioController extends GetxController
     return false;
   }
 
+  @override
   void playIndex(
     int index, {
     List<Int64>? subId,
@@ -2978,9 +2933,10 @@ class AudioController extends GetxController
     }
   }
 
-  void setSpeed(double speed) {
+  @override
+  void setSpeed(double value) {
     if (player case final player?) {
-      this.speed = speed;
+      speed = value;
       player.setRate(speed);
       _updatePlaybackState();
       if (_shouldSyncVideoDetailSideEffects) {

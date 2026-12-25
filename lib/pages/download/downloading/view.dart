@@ -75,7 +75,7 @@ class _DownloadingPageState extends State<DownloadingPage>
           ),
           body: CustomScrollView(
             slivers: [
-              ViewSliverSafeArea(
+              ViewSliverSafeArea.all(
                 sliver: Obx(() {
                   if (_waitDownloadQueue.isNotEmpty) {
                     return SliverGrid.builder(

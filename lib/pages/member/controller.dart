@@ -65,7 +65,7 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
 
   final fromViewAid = Get.parameters['from_view_aid'];
 
-  final scrollKey = GlobalKey<ExtendedNestedScrollViewState>();
+  final nestedKey = GlobalKey<ExtendedNestedScrollViewState>();
 
   @override
   void onInit() {
@@ -296,7 +296,7 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
 
   void onTapTab(int value) {
     if (tabController?.indexIsChanging == false) {
-      scrollKey.currentState?.animToTop();
+      nestedKey.currentState?.animToTop();
     }
   }
 

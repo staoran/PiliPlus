@@ -37,5 +37,6 @@ abstract final class DeviceUtils {
     }
   }
 
-  static const desktopMinSize = Size(400, 720);
+  static Size get desktopMinSize =>
+      Platform.isLinux ? Size.zero : const Size(400, 720);
 }

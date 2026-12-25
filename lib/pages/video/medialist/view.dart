@@ -1,3 +1,5 @@
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
+
 import 'dart:math';
 
 import 'package:PiliPlus/common/widgets/badge.dart';
@@ -146,11 +148,8 @@ class _MediaListPanelState extends State<MediaListPanel>
       controller: scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
-        SliverPadding(
-          padding: EdgeInsets.only(
-            top: 7,
-            bottom: MediaQuery.viewPaddingOf(context).bottom + 100,
-          ),
+        ViewSliverSafeArea.bottom(
+          minTop: 7,
           sliver: Obx(() {
             final currentBvid = widget.bvid();
             return SliverFixedExtentList.builder(

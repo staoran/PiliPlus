@@ -261,7 +261,7 @@ class _PgcPageState extends CommonPageState<PgcPage, PgcController>
                         builder: (context) {
                           return Column(
                             children: [
-                              ViewSafeArea(
+                              ViewSafeArea.horizontal(
                                 child: TabBar(
                                   tabs: titles
                                       .map((title) => Tab(text: title))

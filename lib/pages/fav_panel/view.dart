@@ -1,5 +1,6 @@
 import 'package:PiliPlus/common/widgets/loading_widget/button_loading.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/loading_widget.dart';
+import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
 import 'package:PiliPlus/pages/common/common_intro_controller.dart';
@@ -213,13 +214,11 @@ class _FavPanelState extends State<FavPanel> {
           height: 1,
           color: colorScheme.outline.withValues(alpha: 0.1),
         ),
-        Padding(
-          padding: .only(
-            left: 20,
-            right: 20,
-            top: 12,
-            bottom: MediaQuery.viewPaddingOf(context).bottom + 12,
-          ),
+        ViewSafeArea.bottom(
+          minLeft: 20,
+          minRight: 20,
+          minTop: 12,
+          minBottom: 12,
           child: Row(
             spacing: 25,
             mainAxisAlignment: .end,
