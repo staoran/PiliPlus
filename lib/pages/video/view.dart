@@ -1424,7 +1424,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         ? null
         : SimpleAppBar(height: padding.top, brightness: colorScheme.brightness);
 
-    final showIntro =
+    final isFileSource = videoDetailController.isFileSource;
+    final showIntroInSidebar =
+        Platform.isWindows && !isFileSource && videoDetailController.isUgc;
+    final showRelated =
         videoDetailController.isUgc && videoDetailController.showRelatedVideo;
 
     return Obx(
@@ -1436,15 +1439,17 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           key: videoDetailController.childKey,
           body: ScaffoldLayout(
             appBar: buildTabBar(
-              introText: '相关视频',
-              showIntro: videoDetailController.isFileSource ? true : showIntro,
+              introText: showIntroInSidebar ? null : '相关视频',
+              showIntro: isFileSource || showIntroInSidebar || showRelated,
             ),
             body: tabBarView(
               controller: videoDetailController.tabCtr,
               children: [
-                if (videoDetailController.isFileSource)
+                if (isFileSource)
                   localIntroPanel()
-                else if (showIntro)
+                else if (showIntroInSidebar)
+                  videoIntro()
+                else if (showRelated)
                   KeepAliveWrapper(
                     child: CustomScrollView(
                       key: const PageStorageKey(CommonIntroController),
@@ -1467,7 +1472,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         isPortrait: isPortrait,
         isFullScreen: isFullScreen || isPipMode,
         isVertical: videoDetailController.isVertical.value,
-        intro: videoIntro(needRelated: false, needCtr: false),
+        intro: showIntroInSidebar
+            ? null
+            : videoIntro(needRelated: false, needCtr: false),
       ),
     );
   }

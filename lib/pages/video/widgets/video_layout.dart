@@ -17,6 +17,8 @@
 
 // ignore_for_file: library_private_types_in_public_api
 
+import 'dart:math' as math;
+
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/slotted_helper.dart';
 import 'package:PiliPlus/pages/video/widgets/video_layout_constraints.dart';
@@ -173,6 +175,8 @@ class _RenderVideoLayout extends RenderBox
       setOffset(appBar, .zero);
     }
 
+    final availableHeight = maxHeight - appBarSize.height;
+    final intro = this.intro;
     double playerWidth, playerHeight, rightWidth;
     if (isFullScreen) {
       playerWidth = maxWidth;
@@ -186,7 +190,12 @@ class _RenderVideoLayout extends RenderBox
         rightWidth = clampDouble(rightWidth, 360, 425);
         playerWidth = maxWidth - rightWidth;
       }
-      playerHeight = (playerWidth - padding.left) / Style.aspectRatio16x9;
+      playerHeight = intro == null
+          ? availableHeight
+          : math.min(
+              availableHeight,
+              (playerWidth - padding.left) / Style.aspectRatio16x9,
+            );
     }
 
     final player = this.player;
@@ -201,10 +210,12 @@ class _RenderVideoLayout extends RenderBox
     );
 
     if (!isFullScreen) {
-      final intro = this.intro;
       if (intro != null) {
         final dy = appBarSize.height + playerHeight;
-        final introSize = Size(playerWidth - padding.left, maxHeight - dy);
+        final introSize = Size(
+          playerSize.width,
+          availableHeight - playerHeight,
+        );
         intro.layout(BoxConstraints.tight(introSize));
         setOffset(intro, Offset(padding.left, dy));
       }
@@ -212,7 +223,7 @@ class _RenderVideoLayout extends RenderBox
       final body = this.body;
       final bodySize = Size(
         rightWidth - padding.right,
-        maxHeight - appBarSize.height,
+        availableHeight,
       );
       body.layout(BoxConstraints.tight(bodySize));
       setOffset(body, Offset(playerWidth, appBarSize.height));
