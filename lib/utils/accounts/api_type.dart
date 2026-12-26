@@ -122,6 +122,7 @@ abstract final class ApiType {
     Api.preCapture,
     Api.safeCenterSmsCode,
     Api.safeCenterSmsVerify,
+    Api.safeCenterSecVerify,
     Api.oauth2AccessToken,
   };
 }

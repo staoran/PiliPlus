@@ -80,6 +80,7 @@ import 'package:PiliPlus/services/shutdown_timer_service.dart'
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/extension/context_ext.dart';
+import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
@@ -515,10 +516,16 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     if (!mounted || !isShowing) return;
     _overlayContext?.refresh();
     final positions = videoDetailController.nestedScrollController.positions;
-    if (positions.length == 1 && !isFullScreen) {
+    final videoHeight = videoDetailController.videoHeight;
+    if (videoHeight != null && positions.length == 1 && !isFullScreen) {
       final position = positions.single as NestedScrollPosition;
-      if (status.isPlaying) position.localJumpTo(0);
       if (position.hasContentDimensions) {
+        final remaining = videoHeight - position.pixels;
+        if (status.isPlaying &&
+            remaining.toPrecision(2) <
+                videoDetailController.minVideoHeight.toPrecision(2)) {
+          position.localJumpTo(0.0);
+        }
         position.applyContentDimensions(
           position.minScrollExtent,
           position.maxScrollExtent + videoDetailController.lastPinnedHeight,
