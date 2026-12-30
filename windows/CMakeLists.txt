@@ -65,12 +65,19 @@ find_package(Git REQUIRED)
 get_target_property(MEDIA_KIT_VIDEO_SOURCE media_kit_video_plugin SOURCE_DIR)
 get_target_property(MEDIA_KIT_VIDEO_FILES media_kit_video_plugin SOURCES)
 set(MEDIA_KIT_VIDEO_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/media_kit_video_dispose.patch")
+set(MEDIA_KIT_VIDEO_RESIZE_PATCH
+  "${CMAKE_CURRENT_SOURCE_DIR}/media_kit_video_resize.patch")
 set(MEDIA_KIT_VIDEO_COPY "${CMAKE_CURRENT_BINARY_DIR}/media_kit_video_80b")
 file(GLOB MEDIA_KIT_VIDEO_INPUTS
   "${MEDIA_KIT_VIDEO_SOURCE}/*.cc" "${MEDIA_KIT_VIDEO_SOURCE}/*.h")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${MEDIA_KIT_VIDEO_PATCH}" ${MEDIA_KIT_VIDEO_INPUTS})
+  "${MEDIA_KIT_VIDEO_PATCH}" "${MEDIA_KIT_VIDEO_RESIZE_PATCH}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/media_kit_video_frame_state.h"
+  ${MEDIA_KIT_VIDEO_INPUTS})
 file(COPY ${MEDIA_KIT_VIDEO_INPUTS} DESTINATION "${MEDIA_KIT_VIDEO_COPY}")
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/media_kit_video_frame_state.h"
+  "${MEDIA_KIT_VIDEO_COPY}/media_kit_video_frame_state.h" COPYONLY)
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
     "${GIT_EXECUTABLE}" apply --no-index "${MEDIA_KIT_VIDEO_PATCH}"
@@ -79,6 +86,15 @@ execute_process(
 if(NOT MEDIA_KIT_VIDEO_PATCH_RESULT EQUAL 0)
   message(FATAL_ERROR "Could not apply the media_kit_video texture-release patch")
 endif()
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E env
+    "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
+    "${GIT_EXECUTABLE}" apply --no-index "${MEDIA_KIT_VIDEO_RESIZE_PATCH}"
+  WORKING_DIRECTORY "${MEDIA_KIT_VIDEO_COPY}"
+  RESULT_VARIABLE MEDIA_KIT_VIDEO_RESIZE_PATCH_RESULT)
+if(NOT MEDIA_KIT_VIDEO_RESIZE_PATCH_RESULT EQUAL 0)
+  message(FATAL_ERROR "Could not apply the media_kit_video stable-texture patch")
+endif()
 set(MEDIA_KIT_VIDEO_PATCHED_FILES)
 foreach(SOURCE IN LISTS MEDIA_KIT_VIDEO_FILES)
   get_filename_component(NAME "${SOURCE}" NAME)
@@ -86,6 +102,7 @@ foreach(SOURCE IN LISTS MEDIA_KIT_VIDEO_FILES)
 endforeach()
 set_property(TARGET media_kit_video_plugin PROPERTY SOURCES "${MEDIA_KIT_VIDEO_PATCHED_FILES}")
 target_include_directories(media_kit_video_plugin PRIVATE "${MEDIA_KIT_VIDEO_SOURCE}")
+target_include_directories(media_kit_video_plugin PRIVATE "${MEDIA_KIT_VIDEO_COPY}")
 
 # Replace only the runtime libmpv DLL. The media_kit plugin remains compiled
 # against its existing headers/import library so the other platform assets and

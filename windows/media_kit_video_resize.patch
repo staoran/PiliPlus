@@ -1,0 +1,932 @@
+diff --git a/angle_surface_manager.cc b/angle_surface_manager.cc
+index e13e503..ec3fa02 100644
+--- a/angle_surface_manager.cc
++++ b/angle_surface_manager.cc
+@@ -9,6 +9,9 @@
+ 
+ #include <iostream>
+ 
++#include <chrono>
++#include <thread>
++
+ #pragma comment(lib, "dxgi.lib")
+ #pragma comment(lib, "d3d11.lib")
+ 
+@@ -26,15 +29,12 @@ int ANGLESurfaceManager::instance_count_ = 0;
+ 
+ ANGLESurfaceManager::ANGLESurfaceManager(int32_t width, int32_t height)
+     : width_(width), height_(height) {
+-  mutex_ = ::CreateMutex(NULL, FALSE, NULL);
+   Create();
+   instance_count_++;
+ }
+ 
+ ANGLESurfaceManager::~ANGLESurfaceManager() {
+   CleanUp(true);
+-  ::ReleaseMutex(mutex_);
+-  ::CloseHandle(mutex_);
+   instance_count_--;
+ }
+ 
+@@ -42,28 +42,78 @@ void ANGLESurfaceManager::SetSize(int32_t width, int32_t height) {
+   if (width == width_ && height == height_) {
+     return;
+   }
++  std::lock_guard<std::mutex> lock(mutex_);
+   width_ = width;
+   height_ = height;
++  resize_copy_query_.Reset();
++  resize_copy_pending_ = false;
++  needs_resize_publish_ = true;
+   Create();
++  frame_pending_ = false;
+ }
+ 
+-void ANGLESurfaceManager::Draw(std::function<void()> callback) {
+-  ::WaitForSingleObject(mutex_, INFINITE);
++void ANGLESurfaceManager::Draw(std::function<bool()> callback) {
++  std::lock_guard<std::mutex> lock(mutex_);
+   MakeCurrent(true);
+-  callback();
+-  SwapBuffers();
++  frame_pending_ = callback();
++  if (frame_pending_) SwapBuffers();
+   MakeCurrent(false);
+-  ::ReleaseMutex(mutex_);
+ }
+ 
+-void ANGLESurfaceManager::Read() {
+-  ::WaitForSingleObject(mutex_, INFINITE);
+-  if (d3d_11_device_context_ != nullptr) {
++bool ANGLESurfaceManager::Read() {
++  std::lock_guard<std::mutex> lock(mutex_);
++  if (!needs_resize_publish_) {
++    if (!frame_pending_) return false;
++    d3d_11_device_context_->CopyResource(d3d_11_texture_2D_.Get(),
++                                         internal_d3d_11_texture_2D_.Get());
++    d3d_11_device_context_->Flush();
++    frame_pending_ = false;
++    return false;
++  }
++  if (!resize_copy_pending_) {
++    if (!frame_pending_) return false;
++    D3D11_QUERY_DESC query_desc{};
++    query_desc.Query = D3D11_QUERY_EVENT;
++    Microsoft::WRL::ComPtr<ID3D11Query> query;
++    if (FAILED(d3d_11_device_->CreateQuery(&query_desc, &query))) {
++      return false;
++    }
+     d3d_11_device_context_->CopyResource(d3d_11_texture_2D_.Get(),
+                                          internal_d3d_11_texture_2D_.Get());
++    d3d_11_device_context_->End(query.Get());
+     d3d_11_device_context_->Flush();
++    frame_pending_ = false;
++    resize_copy_query_ = std::move(query);
++    resize_copy_pending_ = true;
+   }
+-  ::ReleaseMutex(mutex_);
++  const auto deadline = std::chrono::steady_clock::now() +
++                        std::chrono::milliseconds(12);
++  do {
++    BOOL complete = FALSE;
++    const auto result = d3d_11_device_context_->GetData(
++        resize_copy_query_.Get(), &complete, sizeof(complete),
++        D3D11_ASYNC_GETDATA_DONOTFLUSH);
++    if (FAILED(result)) return false;
++    if (complete) break;
++    std::this_thread::sleep_for(std::chrono::milliseconds(1));
++  } while (std::chrono::steady_clock::now() < deadline);
++  BOOL complete = FALSE;
++  const auto result = d3d_11_device_context_->GetData(
++      resize_copy_query_.Get(), &complete, sizeof(complete),
++      D3D11_ASYNC_GETDATA_DONOTFLUSH);
++  if (FAILED(result) || !complete) {
++    return false;
++  }
++  resize_copy_query_.Reset();
++  resize_copy_pending_ = false;
++  needs_resize_publish_ = false;
++  return true;
++}
++
++Microsoft::WRL::ComPtr<ID3D11Texture2D>
++ANGLESurfaceManager::TextureForHandle(HANDLE handle) const {
++  if (handle == handle_) return d3d_11_texture_2D_;
++  return nullptr;
+ }
+ 
+ void ANGLESurfaceManager::MakeCurrent(bool value) {
+@@ -80,14 +130,14 @@ void ANGLESurfaceManager::SwapBuffers() {
+ 
+ void ANGLESurfaceManager::Create() {
+   CleanUp(false);
+-  if (!CreateD3DTexture()) {
+-    throw std::runtime_error("Unable to create Windows Direct3D device.");
+-    return;
+-  }
+   if (!CreateEGLDisplay()) {
+     throw std::runtime_error("Unable to create ANGLE EGL display.");
+     return;
+   }
++  if (!CreateD3DTexture()) {
++    throw std::runtime_error("Unable to create Windows Direct3D device.");
++    return;
++  }
+   if (!CreateAndBindEGLSurface()) {
+     throw std::runtime_error("Unable to create ANGLE EGL surface.");
+     return;
+@@ -101,7 +151,12 @@ void ANGLESurfaceManager::Create() {
+ void ANGLESurfaceManager::CleanUp(bool release_context) {
+   if (release_context) {
+     if (display_ != EGL_NO_DISPLAY && surface_ != EGL_NO_SURFACE) {
+-      eglReleaseTexImage(display_, surface_, EGL_BACK_BUFFER);
++      if (texture_ != 0) {
++        eglMakeCurrent(display_, surface_, surface_, context_);
++        eglReleaseTexImage(display_, surface_, EGL_BACK_BUFFER);
++        glDeleteTextures(1, &texture_);
++        texture_ = 0;
++      }
+     }
+     if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
+       eglDestroyContext(display_, context_);
+@@ -126,8 +181,13 @@ void ANGLESurfaceManager::CleanUp(bool release_context) {
+     }
+   } else {
+     // Clear context & destroy existing |surface_|.
+-    eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, context_);
+     if (display_ != EGL_NO_DISPLAY && surface_ != EGL_NO_SURFACE) {
++      eglMakeCurrent(display_, surface_, surface_, context_);
++      eglReleaseTexImage(display_, surface_, EGL_BACK_BUFFER);
++      if (texture_ != 0) {
++        glDeleteTextures(1, &texture_);
++        texture_ = 0;
++      }
+       eglDestroySurface(display_, surface_);
+     }
+     surface_ = EGL_NO_SURFACE;
+@@ -144,6 +204,30 @@ void ANGLESurfaceManager::CleanUp(bool release_context) {
+ }
+ 
+ bool ANGLESurfaceManager::CreateD3DTexture() {
++  if (d3d_11_device_ == nullptr) {
++    EGLAttrib device_attribute = 0;
++    EGLDeviceEXT egl_device = EGL_NO_DEVICE_EXT;
++    const auto query_display_attrib =
++        reinterpret_cast<PFNEGLQUERYDISPLAYATTRIBEXTPROC>(
++            eglGetProcAddress("eglQueryDisplayAttribEXT"));
++    const auto query_device_attrib =
++        reinterpret_cast<PFNEGLQUERYDEVICEATTRIBEXTPROC>(
++            eglGetProcAddress("eglQueryDeviceAttribEXT"));
++    if (query_display_attrib && query_device_attrib &&
++        query_display_attrib(display_, EGL_DEVICE_EXT, &device_attribute) ==
++            EGL_TRUE) {
++      egl_device = reinterpret_cast<EGLDeviceEXT>(device_attribute);
++    }
++    if (egl_device != EGL_NO_DEVICE_EXT && query_device_attrib &&
++        query_device_attrib(egl_device, EGL_D3D11_DEVICE_ANGLE,
++                            &device_attribute) == EGL_TRUE) {
++      d3d_11_device_ = reinterpret_cast<ID3D11Device*>(device_attribute);
++      if (d3d_11_device_) {
++        d3d_11_device_->AddRef();
++        d3d_11_device_->GetImmediateContext(&d3d_11_device_context_);
++      }
++    }
++  }
+   if (d3d_11_device_ == nullptr) {
+     // NOTE: Not enabling Feature Level 12. It crashes directly on Windows 7.
+     const auto feature_levels = {
+@@ -183,6 +267,13 @@ bool ANGLESurfaceManager::CreateD3DTexture() {
+       __uuidof(IDXGIDevice), (void**)&dxgi_device);
+   if (SUCCEEDED(dxgi_device_success) && dxgi_device != nullptr) {
+     dxgi_device->SetGPUThreadPriority(5);  // Must be in interval [-7, 7].
++    Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
++    if (SUCCEEDED(dxgi_device->GetAdapter(&dxgi_adapter)) && dxgi_adapter) {
++      DXGI_ADAPTER_DESC adapter_desc{};
++      if (SUCCEEDED(dxgi_adapter->GetDesc(&adapter_desc))) {
++        adapter_vendor_id_ = adapter_desc.VendorId;
++      }
++    }
+   }
+ 
+   auto level = d3d_11_device_->GetFeatureLevel();
+@@ -297,9 +388,8 @@ bool ANGLESurfaceManager::CreateAndBindEGLSurface() {
+   if (surface_ == EGL_NO_SURFACE) {
+     FAIL("eglCreatePbufferFromClientBuffer");
+   }
+-  GLuint t;
+-  glGenTextures(1, &t);
+-  glBindTexture(GL_TEXTURE_2D, t);
++  glGenTextures(1, &texture_);
++  glBindTexture(GL_TEXTURE_2D, texture_);
+   eglBindTexImage(display_, surface_, EGL_BACK_BUFFER);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+diff --git a/angle_surface_manager.h b/angle_surface_manager.h
+index f903635..dd0f89c 100644
+--- a/angle_surface_manager.h
++++ b/angle_surface_manager.h
+@@ -25,6 +25,7 @@
+ 
+ #include <cstdint>
+ #include <functional>
++#include <mutex>
+ 
+ // |ANGLESurfaceManager| provides an abstraction around ANGLE to easily draw
+ // OpenGL ES 2.0 content & read as D3D 11 texture using shared |HANDLE|.
+@@ -40,6 +41,8 @@ class ANGLESurfaceManager {
+   const int32_t width() const { return width_; }
+   const int32_t height() const { return height_; }
+   const HANDLE handle() const { return handle_; }
++  bool is_intel_adapter() const { return adapter_vendor_id_ == 0x8086; }
++  Microsoft::WRL::ComPtr<ID3D11Texture2D> TextureForHandle(HANDLE handle) const;
+ 
+   ANGLESurfaceManager(int32_t width, int32_t height);
+ 
+@@ -47,9 +50,9 @@ class ANGLESurfaceManager {
+ 
+   void SetSize(int32_t width, int32_t height);
+ 
+-  void Draw(std::function<void()> callback);
++  void Draw(std::function<bool()> callback);
+ 
+-  void Read();
++  bool Read();
+ 
+   void MakeCurrent(bool value);
+ 
+@@ -72,17 +75,23 @@ class ANGLESurfaceManager {
+   HANDLE handle_ = nullptr;
+ 
+   // Sync |Draw| & |Read| calls.
+-  HANDLE mutex_ = nullptr;
++  std::mutex mutex_;
+   // D3D 11
+   ID3D11Device* d3d_11_device_ = nullptr;
+   ID3D11DeviceContext* d3d_11_device_context_ = nullptr;
+   Microsoft::WRL::ComPtr<ID3D11Texture2D> internal_d3d_11_texture_2D_;
+   Microsoft::WRL::ComPtr<ID3D11Texture2D> d3d_11_texture_2D_;
++  Microsoft::WRL::ComPtr<ID3D11Query> resize_copy_query_;
++  bool resize_copy_pending_ = false;
++  bool needs_resize_publish_ = true;
++  bool frame_pending_ = false;
+   // ANGLE
+   EGLSurface surface_ = EGL_NO_SURFACE;
+   EGLDisplay display_ = EGL_NO_DISPLAY;
+   EGLContext context_ = nullptr;
+   EGLConfig config_ = nullptr;
++  GLuint texture_ = 0;
++  uint32_t adapter_vendor_id_ = 0;
+ 
+   static constexpr EGLint kEGLConfigurationAttributes[] = {
+       EGL_RED_SIZE,   8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE,    8,
+diff --git a/video_output.cc b/video_output.cc
+index 9a55691..f3b4b33 100644
+--- a/video_output.cc
++++ b/video_output.cc
+@@ -9,13 +9,12 @@
+ #include "video_output.h"
+ 
+ #include <algorithm>
++#include <cstring>
+ 
+ // Limit the frame size to 1080p in software rendering.
+ // This is for performance reasons & to avoid allocating too much memory.
+ #define SW_RENDERING_MAX_WIDTH 1920
+ #define SW_RENDERING_MAX_HEIGHT 1080
+-#define SW_RENDERING_PIXEL_BUFFER_SIZE \
+-  (SW_RENDERING_MAX_WIDTH) * (SW_RENDERING_MAX_HEIGHT) * (4)
+ 
+ VideoOutput::VideoOutput(int64_t handle,
+                          VideoOutputConfiguration configuration,
+@@ -44,6 +43,10 @@ VideoOutput::VideoOutput(int64_t handle,
+         surface_manager_ = std::make_unique<ANGLESurfaceManager>(
+             static_cast<int32_t>(width_.value_or(1)),
+             static_cast<int32_t>(height_.value_or(1)));
++        if (surface_manager_->is_intel_adapter()) {
++          throw std::runtime_error(
++              "Intel ANGLE video output is disabled for driver stability.");
++        }
+         surface_manager_->MakeCurrent(true);
+         Resize(width_.value_or(1), height_.value_or(1));
+         mpv_opengl_init_params gl_init_params{
+@@ -82,9 +85,8 @@ VideoOutput::VideoOutput(int64_t handle,
+     }
+     if (!is_hardware_acceleration_enabled) {
+       std::cout << "media_kit: VideoOutput: Using S/W rendering." << std::endl;
+-      // Allocate a "large enough" buffer ahead of time.
+-      pixel_buffer_ =
+-          std::make_unique<uint8_t[]>(SW_RENDERING_PIXEL_BUFFER_SIZE);
++      surface_manager_.reset();
++      software_rendering_ = true;
+       Resize(width_.value_or(1), height_.value_or(1));
+       mpv_render_param params[] = {
+           {MPV_RENDER_PARAM_API_TYPE, MPV_RENDER_API_TYPE_SW},
+@@ -114,16 +116,17 @@ VideoOutput::~VideoOutput() {
+       mpv_render_context_set_update_callback(render_context_, nullptr, nullptr);
+     }
+   }).wait();
+-  if (texture_id_) {
++  const auto registered_texture = frame_state_.texture_id();
++  if (registered_texture) {
+     auto promise = std::promise<void>();
+     registrar_->texture_registrar()->UnregisterTexture(
+-        texture_id_, [&, texture_id = texture_id_]() {
++        registered_texture, [&, id = registered_texture]() {
+           // Add one more task into the thread pool queue & exit the destructor
+           // only when it gets executed. This will ensure that all the tasks
+           // posted to the thread pool i.e. render or resize before this are
+           // executed (and won't reference the dead object anymore), most
+           // notably |CheckAndResize| & |Render|.
+-          auto future = thread_pool_ref_->Post([&, id = texture_id]() {
++          auto future = thread_pool_ref_->Post([&, id = registered_texture]() {
+             std::cout << "media_kit: VideoOutput: Free Texture: " << id
+                       << std::endl;
+             std::cout << "VideoOutput::~VideoOutput: "
+@@ -132,8 +135,7 @@ VideoOutput::~VideoOutput() {
+             texture_variants_.clear();
+             // H/W
+             textures_.clear();
+-            // S/W
+-            pixel_buffer_textures_.clear();
++            last_delivered_gpu_frame_.reset();
+             // Free (call destructor) |ANGLESurfaceManager| through the thread
+             // pool. This will ensure synchronized EGL or ANGLE usage & won't
+             // conflict with |Render| or |CheckAndResize| of other
+@@ -143,7 +145,7 @@ VideoOutput::~VideoOutput() {
+           });
+         });
+     promise.get_future().wait();
+-    texture_id_ = 0;
++    frame_state_.Clear();
+   }
+ 
+   thread_pool_ref_->Post([render_context = render_context_]() {
+@@ -160,9 +162,12 @@ void VideoOutput::NotifyRender() {
+ }
+ 
+ void VideoOutput::Render() {
+-  if (texture_id_) {
++  std::lock_guard<std::mutex> render_lock(render_mutex_);
++  const auto texture_id = frame_state_.texture_id();
++  if (texture_id) {
+     // H/W
+     if (surface_manager_ != nullptr) {
++      bool rendered = false;
+       surface_manager_->Draw([&]() {
+         mpv_opengl_fbo fbo{
+             0,
+@@ -174,28 +179,62 @@ void VideoOutput::Render() {
+             {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
+             {MPV_RENDER_PARAM_INVALID, nullptr},
+         };
+-        mpv_render_context_render(render_context_, params);
++        rendered = mpv_render_context_render(render_context_, params) >= 0;
++        return rendered;
+       });
++      if (!rendered) return;
++      if (surface_manager_->Read()) {
++        auto frame = std::make_shared<PublishedFrame>();
++        frame->width = surface_manager_->width();
++        frame->height = surface_manager_->height();
++        frame->handle = surface_manager_->handle();
++        frame->texture = surface_manager_->TextureForHandle(frame->handle);
++        const auto previous_frame = frame_state_.Acquire();
++        if (frame->texture) {
++          frame_state_.Publish(frame);
++          if (previous_frame &&
++              (previous_frame->width != frame->width ||
++               previous_frame->height != frame->height)) {
++            NotifyTextureUpdate(texture_id, frame->width, frame->height);
++          }
++        }
++      }
+     }
+     // S/W
+-    if (pixel_buffer_ != nullptr) {
+-      int32_t size[]{
+-          static_cast<int32_t>(pixel_buffer_textures_.at(texture_id_)->width),
+-          static_cast<int32_t>(pixel_buffer_textures_.at(texture_id_)->height),
+-      };
+-      auto pitch = 4 * size[0];
++    if (software_rendering_) {
++      int32_t size[]{static_cast<int32_t>(software_width_),
++                     static_cast<int32_t>(software_height_)};
++      if (size[0] < 1 || size[1] < 1) return;
++      auto frame = std::make_shared<PublishedFrame>();
++      frame->width = size[0];
++      frame->height = size[1];
++      frame->pixels.resize(static_cast<size_t>(size[0]) * size[1] * 4);
++      size_t pitch = static_cast<size_t>(4) * size[0];
+       mpv_render_param params[]{
+           {MPV_RENDER_PARAM_SW_SIZE, size},
+           {MPV_RENDER_PARAM_SW_FORMAT, "rgb0"},
+           {MPV_RENDER_PARAM_SW_STRIDE, &pitch},
+-          {MPV_RENDER_PARAM_SW_POINTER, pixel_buffer_.get()},
++          {MPV_RENDER_PARAM_SW_POINTER, frame->pixels.data()},
+           {MPV_RENDER_PARAM_INVALID, nullptr},
+       };
+-      mpv_render_context_render(render_context_, params);
++      if (mpv_render_context_render(render_context_, params) >= 0) {
++        const auto previous_frame = frame_state_.Acquire();
++        frame_state_.Publish(std::move(frame));
++        const auto current_frame = frame_state_.Acquire();
++        if (current_frame &&
++            (!previous_frame ||
++             previous_frame->width != current_frame->width ||
++             previous_frame->height != current_frame->height)) {
++          NotifyTextureUpdate(texture_id, current_frame->width,
++                              current_frame->height);
++        }
++      } else {
++        return;
++      }
+     }
+     try {
+       // Notify Flutter that a new frame is available.
+-      registrar_->texture_registrar()->MarkTextureFrameAvailable(texture_id_);
++      registrar_->texture_registrar()->MarkTextureFrameAvailable(texture_id);
+     } catch (...) {
+       // Prevent any redundant exceptions if the texture is unregistered etc.
+     }
+@@ -204,45 +243,57 @@ void VideoOutput::Render() {
+ 
+ void VideoOutput::SetTextureUpdateCallback(
+     std::function<void(int64_t, int64_t, int64_t)> callback) {
+-  texture_update_callback_ = callback;
+-  texture_update_callback_(texture_id_, GetVideoWidth(), GetVideoHeight());
++  {
++    std::lock_guard<std::mutex> lock(texture_update_mutex_);
++    texture_update_callback_ = std::move(callback);
++  }
++  NotifyTextureUpdate(frame_state_.texture_id(), GetVideoWidth(),
++                      GetVideoHeight());
++}
++
++void VideoOutput::NotifyTextureUpdate(int64_t texture_id, int64_t width,
++                                      int64_t height) {
++  std::function<void(int64_t, int64_t, int64_t)> callback;
++  {
++    std::lock_guard<std::mutex> lock(texture_update_mutex_);
++    callback = texture_update_callback_;
++  }
++  callback(texture_id, width, height);
+ }
+ 
+ void VideoOutput::SetSize(std::optional<int64_t> width,
+                           std::optional<int64_t> height) {
+   thread_pool_ref_->Post([&, width, height]() {
+-    if (width.has_value()) {
+-      // H/W
+-      if (surface_manager_ != nullptr) {
+-        width_ = width.value();
+-      }
+-      // S/W
+-      if (pixel_buffer_ != nullptr) {
+-        // Limit width if software rendering is being used.
+-        width_ = std::clamp(width.value(), static_cast<int64_t>(0),
+-                            static_cast<int64_t>(SW_RENDERING_MAX_WIDTH));
+-      }
+-    } else {
+-      width_ = std::nullopt;
+-    }
+-    if (height.has_value()) {
+-      // H/W
+-      if (surface_manager_ != nullptr) {
+-        height_ = height.value();
++    {
++      std::lock_guard<std::mutex> render_lock(render_mutex_);
++      if (width.has_value()) {
++        if (software_rendering_) {
++          width_ = std::clamp(width.value(), static_cast<int64_t>(0),
++                              static_cast<int64_t>(SW_RENDERING_MAX_WIDTH));
++        } else {
++          width_ = width.value();
++        }
++      } else {
++        width_ = std::nullopt;
+       }
+-      // S/W
+-      if (pixel_buffer_ != nullptr) {
+-        // Limit width if software rendering is being used.
+-        height_ = std::clamp(height.value(), static_cast<int64_t>(0),
+-                             static_cast<int64_t>(SW_RENDERING_MAX_HEIGHT));
++      if (height.has_value()) {
++        if (software_rendering_) {
++          height_ = std::clamp(height.value(), static_cast<int64_t>(0),
++                               static_cast<int64_t>(SW_RENDERING_MAX_HEIGHT));
++        } else {
++          height_ = height.value();
++        }
++      } else {
++        height_ = std::nullopt;
+       }
+-    } else {
+-      height_ = std::nullopt;
+     }
++    CheckAndResize();
++    Render();
+   });
+ }
+ 
+ void VideoOutput::CheckAndResize() {
++  std::lock_guard<std::mutex> render_lock(render_mutex_);
+   // Check if a new texture with different dimensions is needed.
+   auto required_width = GetVideoWidth(), required_height = GetVideoHeight();
+   if (required_width < 1 || required_height < 1) {
+@@ -254,9 +305,9 @@ void VideoOutput::CheckAndResize() {
+     current_width = surface_manager_->width();
+     current_height = surface_manager_->height();
+   }
+-  if (pixel_buffer_ != nullptr) {
+-    current_width = pixel_buffer_textures_.at(texture_id_)->width;
+-    current_height = pixel_buffer_textures_.at(texture_id_)->height;
++  if (software_rendering_) {
++    current_width = software_width_;
++    current_height = software_height_;
+   }
+   // Currently rendered video output dimensions.
+   // Either H/W or S/W rendered.
+@@ -270,101 +321,119 @@ void VideoOutput::CheckAndResize() {
+ }
+ 
+ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
+-  std::cout << required_width << " " << required_height << std::endl;
+-  // Unregister previously registered texture & delete underlying objects.
+-  if (texture_id_) {
+-    registrar_->texture_registrar()->UnregisterTexture(
+-        texture_id_, [&, id = texture_id_]() {
+-          if (id) {
+-            std::cout << "media_kit: VideoOutput: Free Texture: " << id
+-                      << std::endl;
+-            std::lock_guard<std::mutex> lock(textures_mutex_);
+-            if (destroyed_) {
+-              return;
+-            }
+-            if (texture_variants_.find(id) != texture_variants_.end()) {
+-              texture_variants_.erase(id);
+-            }
+-            // H/W
+-            if (textures_.find(id) != textures_.end()) {
+-              textures_.erase(id);
+-            }
+-            // S/W
+-            if (pixel_buffer_textures_.find(id) !=
+-                pixel_buffer_textures_.end()) {
+-              pixel_buffer_textures_.erase(id);
+-            }
+-          }
+-        });
+-    texture_id_ = 0;
+-  }
+-  // H/W
+-  if (surface_manager_ != nullptr) {
+-    // Destroy internal ID3D11Texture2D & EGLSurface & create new with updated
+-    // dimensions while preserving previous EGLDisplay & EGLContext.
++  std::lock_guard<std::mutex> lock(textures_mutex_);
++  const bool hardware = surface_manager_ != nullptr;
++  if (hardware) {
+     surface_manager_->SetSize(static_cast<int32_t>(required_width),
+                               static_cast<int32_t>(required_height));
+-    auto texture = std::make_unique<FlutterDesktopGpuSurfaceDescriptor>();
+-    texture->struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
+-    texture->handle = surface_manager_->handle();
+-    texture->width = texture->visible_width = surface_manager_->width();
+-    texture->height = texture->visible_height = surface_manager_->height();
+-    texture->release_context = nullptr;
+-    texture->release_callback = [](void*) {};
+-    texture->format = kFlutterDesktopPixelFormatBGRA8888;
+-    auto texture_variant =
+-        std::make_unique<flutter::TextureVariant>(flutter::GpuSurfaceTexture(
+-            kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle, [&](auto, auto) {
+-              std::lock_guard<std::mutex> lock(textures_mutex_);
+-              if (texture_id_) {
+-                surface_manager_->Read();
+-                return textures_.at(texture_id_).get();
+-              } else {
+-                return (FlutterDesktopGpuSurfaceDescriptor*)nullptr;
++  } else {
++    software_width_ = std::clamp<int64_t>(
++        required_width, 1, SW_RENDERING_MAX_WIDTH);
++    software_height_ = std::clamp<int64_t>(
++        required_height, 1, SW_RENDERING_MAX_HEIGHT);
++  }
++
++  if (frame_state_.texture_id() != 0) {
++    if (!frame_state_.Acquire()) {
++      NotifyTextureUpdate(frame_state_.texture_id(), required_width,
++                          required_height);
++    }
++    return;
++  }
++
++  if (hardware) {
++    auto descriptor = std::make_unique<FlutterDesktopGpuSurfaceDescriptor>();
++    descriptor->struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
++    descriptor->handle = nullptr;
++    descriptor->width = descriptor->visible_width = 1;
++    descriptor->height = descriptor->visible_height = 1;
++    descriptor->release_context = nullptr;
++    descriptor->release_callback = [](void*) {};
++    descriptor->format = kFlutterDesktopPixelFormatBGRA8888;
++    auto variant = std::make_unique<flutter::TextureVariant>(
++        flutter::GpuSurfaceTexture(
++            kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle,
++            [this](auto, auto) -> const FlutterDesktopGpuSurfaceDescriptor* {
++              std::lock_guard<std::mutex> callback_lock(textures_mutex_);
++              if (destroyed_ || !frame_state_.texture_id()) return nullptr;
++              const auto id = frame_state_.texture_id();
++              auto& descriptor = *textures_.at(id);
++              const auto frame = frame_state_.Acquire();
++              if (!frame || !frame->texture) return nullptr;
++              const bool dimensions_changed =
++                  descriptor.visible_width != static_cast<size_t>(frame->width) ||
++                  descriptor.visible_height != static_cast<size_t>(frame->height);
++              descriptor.handle = frame->handle;
++              descriptor.width = descriptor.visible_width =
++                  static_cast<size_t>(frame->width);
++              descriptor.height = descriptor.visible_height =
++                  static_cast<size_t>(frame->height);
++              auto* lease = new TextureLease{
++                  frame, std::move(last_delivered_gpu_frame_),
++                  thread_pool_ref_};
++              last_delivered_gpu_frame_ = frame;
++              descriptor.release_context = lease;
++              descriptor.release_callback = [](void* context) {
++                std::unique_ptr<TextureLease> lease(
++                    static_cast<TextureLease*>(context));
++                auto* thread_pool = lease->thread_pool;
++                auto frame = std::move(lease->frame);
++                auto previous_frame = std::move(lease->previous_frame);
++                lease.reset();
++                try {
++                  thread_pool->Post([frame = std::move(frame),
++                                     previous_frame =
++                                         std::move(previous_frame)] {});
++                } catch (...) {
++                  // The worker may already be stopping during shutdown.
++                }
++              };
++              if (dimensions_changed) {
++                NotifyTextureUpdate(id, frame->width, frame->height);
+               }
++              return &descriptor;
+             }));
+-    // Register new texture.
+-    texture_id_ =
+-        registrar_->texture_registrar()->RegisterTexture(texture_variant.get());
+-    std::cout << "media_kit: VideoOutput: Create Texture: " << texture_id_
+-              << std::endl;
+-    std::lock_guard<std::mutex> lock(textures_mutex_);
+-    textures_.emplace(std::make_pair(texture_id_, std::move(texture)));
+-    texture_variants_.emplace(
+-        std::make_pair(texture_id_, std::move(texture_variant)));
+-    // Notify public texture update callback.
+-    texture_update_callback_(texture_id_, required_width, required_height);
+-  }
+-  // S/W
+-  if (pixel_buffer_ != nullptr) {
+-    auto pixel_buffer_texture = std::make_unique<FlutterDesktopPixelBuffer>();
+-    pixel_buffer_texture->buffer = pixel_buffer_.get();
+-    pixel_buffer_texture->width = required_width;
+-    pixel_buffer_texture->height = required_height;
+-    pixel_buffer_texture->release_context = nullptr;
+-    pixel_buffer_texture->release_callback = [](void*) {};
+-    auto texture_variant = std::make_unique<flutter::TextureVariant>(
+-        flutter::PixelBufferTexture([&](auto, auto) {
+-          std::lock_guard<std::mutex> lock(textures_mutex_);
+-          if (texture_id_) {
+-            return pixel_buffer_textures_.at(texture_id_).get();
+-          } else {
+-            return (FlutterDesktopPixelBuffer*)nullptr;
+-          }
+-        }));
+-    // Register new texture.
+-    texture_id_ =
+-        registrar_->texture_registrar()->RegisterTexture(texture_variant.get());
+-    std::cout << "media_kit: VideoOutput: Create Texture: " << texture_id_
+-              << std::endl;
+-    std::lock_guard<std::mutex> lock(textures_mutex_);
+-    pixel_buffer_textures_.emplace(
+-        std::make_pair(texture_id_, std::move(pixel_buffer_texture)));
+-    texture_variants_.emplace(
+-        std::make_pair(texture_id_, std::move(texture_variant)));
+-    // Notify public texture update callback.
+-    texture_update_callback_(texture_id_, required_width, required_height);
++    const auto id = frame_state_.EnsureRegistered([&] {
++      const auto registered =
++          registrar_->texture_registrar()->RegisterTexture(variant.get());
++      if (registered <= 0) return registered;
++      textures_.emplace(registered, std::move(descriptor));
++      texture_variants_.emplace(registered, std::move(variant));
++      return registered;
++    });
++    if (id > 0) NotifyTextureUpdate(id, required_width, required_height);
++    return;
+   }
++
++  auto variant = std::make_unique<flutter::TextureVariant>(
++      flutter::PixelBufferTexture([this](auto, auto) {
++        std::lock_guard<std::mutex> callback_lock(textures_mutex_);
++        if (destroyed_ || !frame_state_.texture_id()) {
++          return static_cast<FlutterDesktopPixelBuffer*>(nullptr);
++        }
++        const auto frame = frame_state_.Acquire();
++        if (!frame || frame->pixels.empty()) {
++          return static_cast<FlutterDesktopPixelBuffer*>(nullptr);
++        }
++        last_pixel_buffer_.buffer = frame->pixels.data();
++        last_pixel_buffer_.width = frame->width;
++        last_pixel_buffer_.height = frame->height;
++        auto* lease =
++            new std::shared_ptr<const PublishedFrame>(frame);
++        last_pixel_buffer_.release_context = lease;
++        last_pixel_buffer_.release_callback = [](void* context) {
++          delete static_cast<std::shared_ptr<const PublishedFrame>*>(context);
++        };
++        return &last_pixel_buffer_;
++      }));
++  const auto id = frame_state_.EnsureRegistered([&] {
++    const auto registered =
++        registrar_->texture_registrar()->RegisterTexture(variant.get());
++    if (registered <= 0) return registered;
++    texture_variants_.emplace(registered, std::move(variant));
++    return registered;
++  });
++  if (id > 0) NotifyTextureUpdate(id, software_width_, software_height_);
+ }
+ 
+ int64_t VideoOutput::GetVideoWidth() {
+@@ -376,8 +445,11 @@ int64_t VideoOutput::GetVideoWidth() {
+   int64_t width = 0;
+   int64_t height = 0;
+ 
+-  mpv_node params;
+-  mpv_get_property(handle_, "video-out-params", MPV_FORMAT_NODE, &params);
++  mpv_node params{};
++  if (mpv_get_property(handle_, "video-out-params", MPV_FORMAT_NODE, &params) <
++      0) {
++    return 0;
++  }
+ 
+   int64_t dw = 0, dh = 0, rotate = 0;
+   if (params.format == MPV_FORMAT_NODE_MAP) {
+@@ -402,14 +474,14 @@ int64_t VideoOutput::GetVideoWidth() {
+   width = rotate == 0 || rotate == 180 ? dw : dh;
+   height = rotate == 0 || rotate == 180 ? dh : dw;
+ 
+-  if (pixel_buffer_ != nullptr) {
++  if (software_rendering_) {
+     // Make sure |width| & |height| fit between |SW_RENDERING_MAX_WIDTH| &
+     // |SW_RENDERING_MAX_HEIGHT| while maintaining aspect-ratio.
+     if (width >= SW_RENDERING_MAX_WIDTH) {
+       return SW_RENDERING_MAX_WIDTH;
+     }
+     if (height >= SW_RENDERING_MAX_HEIGHT) {
+-      return width / height * SW_RENDERING_MAX_HEIGHT;
++      return width * SW_RENDERING_MAX_HEIGHT / height;
+     }
+   }
+ 
+@@ -425,8 +497,11 @@ int64_t VideoOutput::GetVideoHeight() {
+   int64_t width = 0;
+   int64_t height = 0;
+ 
+-  mpv_node params;
+-  mpv_get_property(handle_, "video-out-params", MPV_FORMAT_NODE, &params);
++  mpv_node params{};
++  if (mpv_get_property(handle_, "video-out-params", MPV_FORMAT_NODE, &params) <
++      0) {
++    return 0;
++  }
+ 
+   int64_t dw = 0, dh = 0, rotate = 0;
+   if (params.format == MPV_FORMAT_NODE_MAP) {
+@@ -451,14 +526,14 @@ int64_t VideoOutput::GetVideoHeight() {
+   width = rotate == 0 || rotate == 180 ? dw : dh;
+   height = rotate == 0 || rotate == 180 ? dh : dw;
+ 
+-  if (pixel_buffer_ != NULL) {
++  if (software_rendering_) {
+     // Make sure |width| & |height| fit between |SW_RENDERING_MAX_WIDTH| &
+     // |SW_RENDERING_MAX_HEIGHT| while maintaining aspect-ratio.
+     if (height >= SW_RENDERING_MAX_HEIGHT) {
+       return SW_RENDERING_MAX_HEIGHT;
+     }
+     if (width >= SW_RENDERING_MAX_WIDTH) {
+-      return height / width * SW_RENDERING_MAX_WIDTH;
++      return height * SW_RENDERING_MAX_WIDTH / width;
+     }
+   }
+ 
+diff --git a/video_output.h b/video_output.h
+index cc3ebe9..d7b3c13 100644
+--- a/video_output.h
++++ b/video_output.h
+@@ -10,7 +10,9 @@
+ #define VIDEO_OUTPUT_H_
+ 
+ #include <atomic>
++#include <mutex>
+ #include <optional>
++#include <unordered_map>
+ 
+ #include <client.h>
+ #include <render.h>
+@@ -18,12 +20,14 @@
+ 
+ #include <future>
+ #include <memory>
++#include <vector>
+ 
+ #include <flutter/method_channel.h>
+ #include <flutter/plugin_registrar_windows.h>
+ #include <flutter/standard_method_codec.h>
+ 
+ #include "angle_surface_manager.h"
++#include "media_kit_video_frame_state.h"
+ #include "thread_pool.h"
+ 
+ typedef struct _VideoOutputConfiguration {
+@@ -41,26 +45,28 @@ typedef struct _VideoOutputConfiguration {
+ 
+ class VideoOutput {
+  public:
+-  int64_t texture_id() const { return texture_id_; }
++  int64_t texture_id() const { return frame_state_.texture_id(); }
+   int64_t width() const {
++    if (const auto frame = frame_state_.Acquire()) return frame->width;
+     // H/W
+-    if (surface_manager_ != nullptr && texture_id_) {
++    if (surface_manager_ != nullptr && frame_state_.texture_id()) {
+       return surface_manager_->width();
+     }
+     // S/W
+-    if (pixel_buffer_ != nullptr && texture_id_) {
+-      return pixel_buffer_textures_.at(texture_id_)->width;
++    if (software_rendering_ && frame_state_.texture_id()) {
++      return software_width_;
+     }
+     return width_.value_or(1);
+   }
+   int64_t height() const {
++    if (const auto frame = frame_state_.Acquire()) return frame->height;
+     // H/W
+-    if (surface_manager_ != nullptr && texture_id_) {
++    if (surface_manager_ != nullptr && frame_state_.texture_id()) {
+       return surface_manager_->height();
+     }
+     // S/W
+-    if (pixel_buffer_ != nullptr && texture_id_) {
+-      return pixel_buffer_textures_.at(texture_id_)->height;
++    if (software_rendering_ && frame_state_.texture_id()) {
++      return software_height_;
+     }
+     return height_.value_or(1);
+   }
+@@ -80,6 +86,8 @@ class VideoOutput {
+  private:
+   void NotifyRender();
+ 
++  void NotifyTextureUpdate(int64_t texture_id, int64_t width, int64_t height);
++
+   void Render();
+ 
+   void CheckAndResize();
+@@ -96,7 +104,25 @@ class VideoOutput {
+ 
+   mpv_handle* handle_ = nullptr;
+   mpv_render_context* render_context_ = nullptr;
+-  int64_t texture_id_ = 0;
++  struct PublishedFrame {
++    int64_t width;
++    int64_t height;
++    std::vector<uint8_t> pixels;
++    HANDLE handle = nullptr;
++    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
++  };
++  struct TextureLease {
++    std::shared_ptr<const PublishedFrame> frame;
++    std::shared_ptr<const PublishedFrame> previous_frame;
++    ThreadPool* thread_pool = nullptr;
++  };
++  StableTextureFrameState<PublishedFrame> frame_state_;
++  std::shared_ptr<const PublishedFrame> last_delivered_gpu_frame_;
++  int64_t software_width_ = 0;
++  int64_t software_height_ = 0;
++  FlutterDesktopPixelBuffer last_pixel_buffer_{};
++  std::mutex render_mutex_;
++  std::mutex texture_update_mutex_;
+   flutter::PluginRegistrarWindows* registrar_ = nullptr;
+   ThreadPool* thread_pool_ref_ = nullptr;
+   // For preventing any asynchronous operations (primarily texture objects
+@@ -118,9 +144,7 @@ class VideoOutput {
+ 
+   // S/W rendering.
+ 
+-  std::unique_ptr<uint8_t[]> pixel_buffer_ = nullptr;
+-  std::unordered_map<int64_t, std::unique_ptr<FlutterDesktopPixelBuffer>>
+-      pixel_buffer_textures_ = {};
++  bool software_rendering_ = false;
+ 
+   // Public notifier. This is called when a new texture is registered & texture
+   // ID is changed. Only happens when video output resolution changes.
