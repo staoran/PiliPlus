@@ -328,7 +328,9 @@ class ReplyItemGrpc extends StatelessWidget {
             _buildMessage(
               context,
               colorScheme,
-              replyItem.content,
+              replyControl.showTranslation
+                  ? replyItem.translatedContent
+                  : replyItem.content,
               replyControl,
             ),
           ],
@@ -710,6 +712,7 @@ class ReplyItemGrpc extends StatelessWidget {
       ),
     );
 
+    final childBasic = childReply.memberV2.basic;
     return InkWell(
       borderRadius: borderRadius,
       onTap: () => replyReply?.call(replyItem, childReply.id.toInt()),
@@ -728,14 +731,14 @@ class ReplyItemGrpc extends StatelessWidget {
           TextSpan(
             children: [
               TextSpan(
-                text: childReply.member.name,
+                text: childBasic.name,
                 style: TextStyle(color: colorScheme.primary),
                 recognizer: NoDeadlineTapGestureRecognizer()
                   ..onTap = () {
                     feedBack();
                     PlayerWindowNavigation.openInMain(
                       context,
-                      '/member?mid=${childReply.member.mid}',
+                      '/member?mid=${childBasic.mid}',
                     );
                   },
               ),
@@ -1090,6 +1093,7 @@ class ReplyItemGrpc extends StatelessWidget {
     required VoidCallback? onDelete,
     required bool isSubReply,
   }) {
+    final basic = item.memberV2.basic;
     late final message = item.content.message;
     final ownerMid = Int64(Accounts.main.mid);
     final theme = Theme.of(context);
@@ -1149,7 +1153,7 @@ class ReplyItemGrpc extends StatelessWidget {
             ),
           ),
         ],
-        if (ownerMid == upMid || ownerMid == item.member.mid)
+        if (ownerMid == upMid || ownerMid == basic.mid)
           ListTile(
             onTap: () async {
               Navigator.of(context).pop();
@@ -1164,9 +1168,9 @@ class ReplyItemGrpc extends StatelessWidget {
                       TextSpan(
                         children: [
                           const TextSpan(text: '确定删除这条评论吗？\n\n'),
-                          if (ownerMid != item.member.mid) ...[
+                          if (ownerMid != basic.mid) ...[
                             TextSpan(
-                              text: '@${item.member.name}',
+                              text: '@${basic.name}',
                               style: TextStyle(color: colorScheme.primary),
                             ),
                             const TextSpan(text: ':\n'),

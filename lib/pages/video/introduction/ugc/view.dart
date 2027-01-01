@@ -60,6 +60,7 @@ class UgcIntroPanel extends StatefulWidget {
     super.key,
     required this.heroTag,
     required this.isPortrait,
+    required this.expandable,
     required this.showAiBottomSheet,
     required this.showEpisodes,
     required this.onShowMemberPage,
@@ -67,6 +68,7 @@ class UgcIntroPanel extends StatefulWidget {
 
   final String heroTag;
   final bool isPortrait;
+  final bool expandable;
   final Function showAiBottomSheet;
   final ShowEpisodes showEpisodes;
   final ValueChanged<int> onShowMemberPage;
@@ -76,7 +78,8 @@ class UgcIntroPanel extends StatefulWidget {
 }
 
 class _UgcIntroPanelState extends State<UgcIntroPanel> {
-  late ColorScheme colorScheme;
+  late ThemeData theme;
+  ColorScheme get colorScheme => theme.colorScheme;
   late final StreamSubscription _listener;
   late final UgcIntroController introController;
   bool _isLoadingAi = false;
@@ -96,7 +99,7 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    colorScheme = ColorScheme.of(context);
+    theme = Theme.of(context);
   }
 
   @override
@@ -108,6 +111,8 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
   @override
   Widget build(BuildContext context) {
     final isPortrait = widget.isPortrait;
+    final expandable = widget.expandable;
+
     final videoDetail = introController.videoDetail.value;
     final isLoading = videoDetail.bvid == null;
 
@@ -126,7 +131,7 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
         crossAxisAlignment: .start,
         children: [
           const SizedBox(height: 8),
-          _buildTitle(isLoading, !isPortrait, videoDetail),
+          _buildTitle(isLoading, expandable, videoDetail),
           const SizedBox(height: 8),
           stat,
           if (introController.showArgueMsg)
@@ -135,7 +140,7 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
               const SizedBox(height: 2),
               _buildArgueInfo(argueMsg),
             ],
-          if (!isPortrait && PlatformUtils.isDesktop)
+          if (!expandable && PlatformUtils.isDesktop)
             ..._infos(videoDetail)
           else
             Obx(
@@ -232,12 +237,12 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
 
   Widget _buildTitle(
     bool isLoading,
-    bool isHorizontal,
+    bool expandable,
     VideoDetailData videoDetail,
   ) {
     if (isLoading) {
       return _buildVideoTitle(videoDetail);
-    } else if (isHorizontal && PlatformUtils.isDesktop) {
+    } else if (!expandable && PlatformUtils.isDesktop) {
       return _buildVideoTitle(videoDetail, isSelectable: true);
     }
     return Obx(
@@ -322,7 +327,7 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
           style: TextStyle(
             height: 1,
             fontSize: 12,
-            fontWeight: FontWeight.bold,
+            fontWeight: theme.bold,
             color: textColor,
           ),
         ),

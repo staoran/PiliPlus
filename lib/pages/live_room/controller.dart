@@ -102,6 +102,7 @@ class LiveRoomController extends GetxController
   @override
   int roomId;
   bool _pageActive = true;
+  @override
   int _queryVersion = 0;
 
   @override

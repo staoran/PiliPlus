@@ -7,6 +7,7 @@ import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/pages/video/introduction/local/controller.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,12 +28,13 @@ class LocalIntroPanel extends StatefulWidget {
 }
 
 class _LocalIntroPanelState extends State<LocalIntroPanel> {
-  late ColorScheme colorScheme;
+  late ThemeData theme;
+  ColorScheme get colorScheme => theme.colorScheme;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    colorScheme = ColorScheme.of(context);
+    theme = Theme.of(context);
   }
 
   @override
@@ -125,7 +127,7 @@ class _LocalIntroPanelState extends State<LocalIntroPanel> {
                               height: 1.42,
                               letterSpacing: 0.3,
                               color: isCurr ? colorScheme.primary : null,
-                              fontWeight: isCurr ? .bold : null,
+                              fontWeight: isCurr ? theme.bold : null,
                             ),
                             maxLines: entry.ep != null ? 1 : 2,
                             overflow: .ellipsis,

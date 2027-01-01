@@ -871,12 +871,7 @@ class HeaderControlState extends State<HeaderControl>
                         videoDetailCtr
                           ..plPlayerController.cacheVideoQa = newQa.code
                           ..currentVideoQa.value = newQa
-                          ..updatePlayer();
-
-                        PlayerWindowNavigation.showToast(
-                          this.context,
-                          "画质已变为：${newQa.desc}",
-                        );
+                          ..updatePlayer(notifyVideoQuality: true);
 
                         // update
                         if (!plPlayerController.tempPlayerConf) {
@@ -1535,7 +1530,6 @@ class HeaderControlState extends State<HeaderControl>
                           style: const TextStyle(
                             fontSize: 10.5,
                             letterSpacing: 0,
-                            // fontWeight: FontWeight.bold,
                           ),
                         ),
                       ),

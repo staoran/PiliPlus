@@ -1169,6 +1169,7 @@ class VideoDetailController extends GetxController
 
   /// 发送弹幕
   Future<void> showShootDanmakuSheet() async {
+    if (isFileSource) return;
     final player = plPlayerController;
     final navigator = player.navigator;
     if (navigator == null || !canStartPlayback) return;
@@ -1353,7 +1354,7 @@ class VideoDetailController extends GetxController
   }
 
   /// 更新画质、音质
-  void updatePlayer() {
+  void updatePlayer({bool notifyVideoQuality = false}) {
     final currentVideoQa = this.currentVideoQa.value;
     if (currentVideoQa == null) return;
     _resetCodecOpenFailures();
@@ -1379,7 +1380,11 @@ class VideoDetailController extends GetxController
       audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
     }
 
-    playerInit();
+    playerInit(
+      onReady: notifyVideoQuality
+          ? () => showToast('画质已变为：${currentVideoQa.desc}')
+          : null,
+    );
   }
 
   Future<void>? initPlayerIfNeeded({
@@ -1387,9 +1392,13 @@ class VideoDetailController extends GetxController
     bool autoFullScreenFlag = false,
     bool Function()? isCurrentQuery,
   }) {
-    // 后台播放模式下，无需检查 widget mounted 状态
+    // 媒体通知的全局 owner 会在窗口间切换，页面请求只检查当前播放器。
     final isBackgroundPlayEnabled =
         plPlayerController.continuePlayInBackground.value;
+    final owner = plPlayerController.localPlayOwner?.tag;
+    if (!canStartPlayback || (owner != null && owner != heroTag)) {
+      return null;
+    }
 
     if (_autoPlay.value ||
         isBackgroundPlayEnabled ||
@@ -1407,6 +1416,7 @@ class VideoDetailController extends GetxController
   }
 
   Future<void> playerInit({
+    VoidCallback? onReady,
     String? video,
     String? audio,
     Duration? seekToTime,
@@ -1481,6 +1491,7 @@ class VideoDetailController extends GetxController
         onInit: () {
           if (!currentQuery()) return;
           videoState.value = true;
+          onReady?.call();
           setSubtitle(vttSubtitlesIndex.value);
           // 离线视频：监听视频尺寸变化来更新竖屏状态
           // 因为此时视频尺寸可能还未解码完成，所以需要通过流监听

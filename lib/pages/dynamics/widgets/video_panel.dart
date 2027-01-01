@@ -6,6 +6,7 @@ import 'package:PiliPlus/common/widgets/svg/play_icon.dart';
 import 'package:PiliPlus/common/widgets/video_card/watch_later_button.dart';
 import 'package:PiliPlus/models/common/badge_type.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:material_ui/material_ui.dart';
@@ -93,108 +94,101 @@ class _VideoSeasonWidgetState extends State<_VideoSeasonWidget> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (video.cover case final cover?)
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final maxWidth = constraints.maxWidth;
-                  return Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      NetworkImgLayer(
-                        width: maxWidth,
-                        height: maxWidth / Style.aspectRatio,
-                        src: cover,
-                        quality: 40,
-                      ),
-                      if (video.badge?.text case final badge?)
-                        PBadge(
-                          text: badge,
-                          top: 8.0,
-                          right: 10.0,
-                          bottom: null,
-                          left: null,
-                          type: switch (badge) {
-                            '充电专属' => PBadgeType.error,
-                            _ => PBadgeType.primary,
-                          },
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  AspectRatio(
+                    aspectRatio: Style.aspectRatio,
+                    child: NetworkImgLayer.adaptive(src: cover, quality: 40),
+                  ),
+                  if (video.badge?.text case final badge?)
+                    PBadge(
+                      text: badge,
+                      top: 8.0,
+                      right: 10.0,
+                      bottom: null,
+                      left: null,
+                      type: switch (badge) {
+                        '充电专属' => PBadgeType.error,
+                        _ => PBadgeType.primary,
+                      },
+                    ),
+                  if (!PlatformUtils.isMobile &&
+                      bvid != null &&
+                      item.type != 'DYNAMIC_TYPE_PGC' &&
+                      item.type != 'DYNAMIC_TYPE_PGC_UNION')
+                    Positioned(
+                      top: 8,
+                      right: 10,
+                      child: Visibility(
+                        visible: _isHovering,
+                        maintainState: true,
+                        child: QuickWatchLaterButton(
+                          target: WatchLaterTarget.from(
+                            bvid: bvid,
+                            aid: video.aid,
+                            fallback: item.idStr ?? item,
+                          ),
                         ),
-                      if (!PlatformUtils.isMobile &&
-                          bvid != null &&
-                          item.type != 'DYNAMIC_TYPE_PGC' &&
-                          item.type != 'DYNAMIC_TYPE_PGC_UNION')
-                        Positioned(
-                          top: 8,
-                          right: 10,
-                          child: Visibility(
-                            visible: _isHovering,
-                            maintainState: true,
-                            child: QuickWatchLaterButton(
-                              target: WatchLaterTarget.from(
-                                bvid: bvid,
-                                aid: video.aid,
-                                fallback: item.idStr ?? item,
+                      ),
+                    ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      height: 70,
+                      alignment: Alignment.bottomLeft,
+                      padding: const EdgeInsets.fromLTRB(10, 0, 8, 8),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.transparent,
+                            Colors.black54,
+                          ],
+                        ),
+                        borderRadius: .vertical(bottom: Style.imgRadius),
+                      ),
+                      child: DefaultTextStyle.merge(
+                        style: TextStyle(
+                          fontSize: theme.textTheme.labelMedium!.fontSize,
+                          color: Colors.white,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            if (video.durationText
+                                case final durationText?) ...[
+                              DecoratedBox(
+                                decoration: const BoxDecoration(
+                                  color: Colors.black45,
+                                  borderRadius: .all(.circular(4)),
+                                ),
+                                child: Text(' $durationText '),
                               ),
-                            ),
-                          ),
-                        ),
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: Container(
-                          height: 70,
-                          alignment: Alignment.bottomLeft,
-                          padding: const EdgeInsets.fromLTRB(10, 0, 8, 8),
-                          decoration: const BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                Colors.black54,
-                              ],
-                            ),
-                            borderRadius: .vertical(bottom: Style.imgRadius),
-                          ),
-                          child: DefaultTextStyle.merge(
-                            style: TextStyle(
-                              fontSize: theme.textTheme.labelMedium!.fontSize,
-                              color: Colors.white,
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                if (video.durationText
-                                    case final durationText?) ...[
-                                  DecoratedBox(
-                                    decoration: const BoxDecoration(
-                                      color: Colors.black45,
-                                      borderRadius: .all(.circular(4)),
-                                    ),
-                                    child: Text(' $durationText '),
-                                  ),
-                                  const SizedBox(width: 6),
-                                ],
-                                if (video.stat case final stat?) ...[
-                                  Text('${NumUtils.numFormat(stat.play)}播放'),
-                                  const SizedBox(width: 6),
-                                  Text('${NumUtils.numFormat(stat.danmu)}弹幕'),
-                                ],
-                                const Spacer(),
-                                const PlayIcon(size: 50),
-                              ],
-                            ),
-                          ),
+                              const SizedBox(width: 6),
+                            ],
+                            if (video.stat case final stat?) ...[
+                              Text('${NumUtils.numFormat(stat.play)}播放'),
+                              const SizedBox(width: 6),
+                              Text('${NumUtils.numFormat(stat.danmu)}弹幕'),
+                            ],
+                            const Spacer(),
+                            const PlayIcon(size: 50),
+                          ],
                         ),
                       ),
-                    ],
-                  );
-                },
+                    ),
+                  ),
+                ],
               ),
             if (video.title case final title?)
               Text(
                 title,
                 maxLines: isDetail ? null : 1,
-                style: const TextStyle(fontWeight: FontWeight.bold),
+                style: TextStyle(fontWeight: theme.bold),
                 overflow: isDetail ? null : TextOverflow.ellipsis,
               ),
           ],

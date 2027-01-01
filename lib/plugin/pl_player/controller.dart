@@ -107,6 +107,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Size get windowSize => _playbackWindow?.bounds.size ?? DeviceUtils.size;
   PlayCallback? _localPlayCallback;
   PlayOwner? _localPlayOwner;
+  PlayOwner? get localPlayOwner => _localPlayOwner;
   bool get ownsMediaControls =>
       !PlatformUtils.isDesktop || identical(_mediaControlsPlayer, this);
 
@@ -420,10 +421,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final player = videoPlayerController;
     if (isFullScreen.value || player == null) return;
 
+    _lastWindowBounds = window.bounds;
     isDesktopPip = true;
     isFullScreen.value = true;
-
-    _lastWindowBounds = window.bounds;
 
     window.showTitleBar = false;
 
@@ -1936,7 +1936,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (hideControls) controls = false;
     // repeat为true，将从头播放
     if (repeat) {
+      final player = _videoPlayerController;
+      if (player == null || player.disposed) return;
+      final generation = _mediaSwitchGeneration;
+      final revision = _playbackControlRevision;
       await seekTo(Duration.zero);
+      if (_disposed ||
+          !identical(_videoPlayerController, player) ||
+          player.disposed ||
+          generation != _mediaSwitchGeneration ||
+          revision != _playbackControlRevision ||
+          isCurrent?.call() == false) {
+        return;
+      }
     }
 
     await _videoPlayerController?.play();
@@ -2094,9 +2106,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
-  bool get isCompleted =>
-      videoPlayerController!.state.completed ||
-      durationInMilliseconds - positionInMilliseconds <= 50;
+  bool get isCompleted {
+    // The overlay can rebuild before the native player exists or after disposal.
+    final player = _videoPlayerController;
+    if (player == null || player.disposed) return false;
+    return player.state.completed ||
+        (durationInMilliseconds > 0 &&
+            durationInMilliseconds - player.state.position.inMilliseconds <=
+                50);
+  }
 
   void toggleDanmaku() {
     final newVal = !enableShowDanmakuAdaptive.value;
@@ -2113,9 +2131,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   // 双击播放、暂停
   Future<void> onDoubleTapCenter() async {
+    final player = _videoPlayerController;
+    if (player == null || player.disposed) return;
     if (!isLive && isCompleted) {
       await play(repeat: true);
-    } else if (_videoPlayerController?.state.playing == true) {
+    } else if (player.state.playing) {
       await pause();
     } else {
       await play(hideControls: false);

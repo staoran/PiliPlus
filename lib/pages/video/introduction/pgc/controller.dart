@@ -253,26 +253,22 @@ class PgcIntroController extends CommonIntroController {
   // 分享视频
   @override
   void actionShareVideo(BuildContext context) {
-    String videoUrl =
-        '${HttpString.baseUrl}/bangumi/play/ep$epId${videoDetailCtr.playedTimePos(false)}';
+    final videoUrl = '${HttpString.baseUrl}/bangumi/play/ep$epId';
+    final playedTimePos = videoDetailCtr.playedTimePos(false);
+    final urlWithTime = '$videoUrl$playedTimePos';
     showDialog(
       context: context,
-      builder: (_) => SimpleDialog(
+      useRootNavigator: false,
+      builder: (dialogContext) => SimpleDialog(
         clipBehavior: Clip.hardEdge,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         children: [
-          DialogOption(
-            child: const Text('复制链接', style: TextStyle(fontSize: 14)),
-            onPressed: () {
-              Navigator.of(context).pop();
-              Utils.copyText(videoUrl);
-            },
-          ),
+          buildCopyLinkTile(context, dialogContext, videoUrl, playedTimePos),
           DialogOption(
             child: const Text('其它app打开', style: TextStyle(fontSize: 14)),
             onPressed: () {
-              Navigator.of(context).pop();
-              PiliAndroidHelper.openUrl(videoUrl);
+              Navigator.of(dialogContext).pop();
+              PiliAndroidHelper.openUrl(urlWithTime);
             },
           ),
           if (PlatformUtils.isMobile)
@@ -280,10 +276,10 @@ class PgcIntroController extends CommonIntroController {
               child: const Text('分享视频', style: TextStyle(fontSize: 14)),
               onPressed: () {
                 final item = findEpisode(cid.value);
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
                 ShareUtils.shareText(
                   '${pgcItem.title} ${item.showTitle}'
-                  ' - $videoUrl',
+                  ' - $urlWithTime',
                 );
               },
             ),
@@ -291,7 +287,7 @@ class PgcIntroController extends CommonIntroController {
             DialogOption(
               child: const Text('分享至动态', style: TextStyle(fontSize: 14)),
               onPressed: () {
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
                 final item = findEpisode(cid.value);
                 showModalBottomSheet(
                   context: context,
@@ -334,7 +330,7 @@ class PgcIntroController extends CommonIntroController {
                 style: TextStyle(fontSize: 14),
               ),
               onPressed: () {
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
                 try {
                   final item = findEpisode(cid.value);
                   final title =
@@ -353,7 +349,7 @@ class PgcIntroController extends CommonIntroController {
                     },
                   );
                 } catch (e) {
-                  SmartDialog.showToast(e.toString());
+                  videoDetailCtr.showToast(e.toString());
                 }
               },
             ),

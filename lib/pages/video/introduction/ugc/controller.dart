@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:math';
 
-import 'package:PiliPlus/common/widgets/button/icon_button.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart' show ReloadMixin;
 import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/constants.dart';
@@ -492,31 +491,12 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
         '${HttpString.baseUrl}/video/$bvid/${addIndex ? '?p=${partIndex + 1}' : ''}';
     showDialog(
       context: context,
-      builder: (_) => SimpleDialog(
+      useRootNavigator: false,
+      builder: (dialogContext) => SimpleDialog(
         clipBehavior: Clip.hardEdge,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         children: [
-          ListTile(
-            dense: true,
-            title: const Text(
-              '复制链接',
-              style: TextStyle(fontSize: 14),
-            ),
-            onTap: () {
-              Navigator.of(context).pop();
-              Utils.copyText(videoUrl);
-            },
-            trailing: playedTimePos.isNotEmpty
-                ? iconButton(
-                    tooltip: '精确分享',
-                    icon: const Icon(Icons.timer_outlined),
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      Utils.copyText('$videoUrl$playedTimePos');
-                    },
-                  )
-                : null,
-          ),
+          buildCopyLinkTile(context, dialogContext, videoUrl, playedTimePos),
           ListTile(
             dense: true,
             title: const Text(
@@ -524,7 +504,7 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
               style: TextStyle(fontSize: 14),
             ),
             onTap: () {
-              Navigator.of(context).pop();
+              Navigator.of(dialogContext).pop();
               PiliAndroidHelper.openUrl(videoUrl);
             },
           ),
@@ -536,7 +516,7 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
                 style: TextStyle(fontSize: 14),
               ),
               onTap: () {
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
                 ShareUtils.shareText(
                   '${videoDetail.title} '
                   'UP主: ${videoDetail.owner!.name!}'
@@ -552,7 +532,7 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
                 style: TextStyle(fontSize: 14),
               ),
               onTap: () {
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
                 showModalBottomSheet(
                   context: context,
                   isScrollControlled: true,
@@ -580,7 +560,7 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
                 style: TextStyle(fontSize: 14),
               ),
               onTap: () {
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
                 try {
                   PageUtils.pmShare(
                     context,
@@ -595,7 +575,7 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
                     },
                   );
                 } catch (e) {
-                  SmartDialog.showToast(e.toString());
+                  videoDetailCtr.showToast(e.toString());
                 }
               },
             ),

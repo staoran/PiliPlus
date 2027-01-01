@@ -34,18 +34,21 @@ void main() {
   });
 
   test('standard control URLs retain their original resolution', () {
-    for (final path in [
-      '/upnp/control/AVTransport',
-      'upnp/control/AVTransport',
-      'http://192.0.2.2:1234/control',
-      'https://example.com/control',
+    for (final (path, expected) in const [
+      (
+        '/upnp/control/AVTransport',
+        'http://192.0.2.1:49152/upnp/control/AVTransport',
+      ),
+      (
+        'upnp/control/AVTransport',
+        'http://192.0.2.1:49152/upnp/control/AVTransport',
+      ),
+      ('http://192.0.2.2:1234/control', 'http://192.0.2.2:1234/control'),
+      ('https://example.com/control', 'https://example.com/control'),
     ]) {
       final device = deviceWithControlUrl(path);
-      final original = path.startsWith('http')
-          ? path
-          : Uri.parse('http://192.0.2.1:49152/').resolve(path).toString();
+      expect(device.controlURL('AVTransport'), expected);
       expect(device.info.serviceList.single['controlURL'], path);
-      expect(device.controlURL('AVTransport'), original);
     }
   });
 
